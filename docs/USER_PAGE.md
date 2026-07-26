@@ -16,6 +16,13 @@ https://你的域名/
 6. 视频存在多个真实可播放格式时，可以选择清晰度；格式来自上游解析结果，不会伪造不存在的画质。
 7. “下载所选”下载当前勾选项目，“打包下载”由服务端创建异步 ZIP 任务。
 
+## 界面说明（液态玻璃）
+
+- 页面采用液态玻璃（Liquid Glass）视觉：顶部导航与输入卡片在支持 WebGL 的桌面浏览器上使用 [@ybouane/liquidglass](https://github.com/ybouane/liquidglass) 实时渲染折射、色散与高光。
+- 移动端、开启“减少动态效果”的系统、或 WebGL 不可用/初始化超时的环境，自动降级为纯 CSS 毛玻璃（backdrop-filter），功能完全一致。
+- URL 追加 `?noglass=1` 可以强制关闭 WebGL 渲染，仅使用 CSS 玻璃。
+- 前端为独立静态资源（`src/parsehub_api/static/`），由服务端以严格 CSP（禁止内联脚本与第三方源）交付。
+
 ## 视频质量说明
 
 - YouTube、Facebook、Snapchat 等由 `yt-dlp` 返回格式列表的平台，页面会展示同时包含视频和音频、可直接由浏览器播放的格式。
