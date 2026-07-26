@@ -5,6 +5,14 @@
 
 ## [Unreleased]
 
+### 修复
+
+- **只读根文件系统下的启动崩溃**：`compose.prod.yaml` 的 `read_only: true` 会让 `urlextract`（导入时写 TLD 缓存）和 yt-dlp 无法写 `~/.cache` 而崩溃。Dockerfile 现将 `HOME`/`XDG_CACHE_HOME` 指向可写的 `/data` 卷，生产/开发/自建部署统一生效。
+
+### 文档
+
+- `docs/COOKIE_GUIDE.md` 顶部新增各平台必需/推荐 Cookie 字段速查表。
+
 ### 安全
 
 - **修复 SSRF DNS rebinding**：媒体网关与打包任务不再「校验主机名后按主机名重新连接」。

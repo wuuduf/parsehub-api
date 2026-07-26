@@ -4,6 +4,23 @@
 
 > Cookie 等同于登录凭证。请使用专门的小号，避免使用主账号；不要发给他人、提交到 Git、写进快捷指令或粘贴到聊天记录。管理台会加密保存 Cookie，但服务端仍应只通过 HTTPS 访问。
 
+## 速查表
+
+「必需」缺失会导致解析器放弃 Cookie 或直接报错；「推荐」缺失多数仍可工作，但登录/受限内容更容易失败。字段大小写敏感，值里的引号（如知乎 `d_c0`）不要删。各平台详细获取步骤见下方对应小节。
+
+| 平台 | 读取 Cookie | 必需字段 | 推荐字段 |
+|------|:--:|------|------|
+| [Twitter / X](#1-twitter--x) | ✅ | `auth_token`、`ct0` | `guest_id`、`twid` |
+| [Instagram](#2-instagram) | ✅ | —（登录内容需 `sessionid`） | `sessionid`、`csrftoken`、`ds_user_id`、`mid`、`ig_did` |
+| [YouTube](#3-youtube) | ✅ | — | `SAPISID`、`__Secure-3PAPISID`、`SID`、`HSID`、`SSID`、`LOGIN_INFO`（建议整段复制） |
+| [Bilibili](#4-bilibili) | ✅ | — | `SESSDATA`、`bili_jct`、`DedeUserID`、`buvid3`、`buvid4` |
+| [抖音](#5-抖音) | ✅ | — | `sessionid`、`sid_guard`、`uid_tt`、`passport_csrf_token`、`ttwid`、`msToken`（建议整段复制） |
+| [TikTok](#6-tiktok) | ✅ | — | `sessionid`、`sid_guard`、`uid_tt`、`tt_chain_token`、`msToken`、`odin_tt` |
+| [快手](#7-快手) | ✅ | `did` | `didv`、`userId`、`kuaishou.server.web_st`、`kuaishou.server.web_ph` |
+| [小红书](#8-小红书) | ✅ | —（登录内容需 `web_session`） | `a1`、`web_session`、`webId`、`gid`、`xsecappid` |
+| [知乎](#9-知乎) | ✅ | `d_c0` | `z_c0`、`_zap`、`q_c1` |
+| Facebook / Snapchat / Threads / 贴吧 / 微博 / 微信公众号 / 酷安 / 皮皮虾 / 最右 / 小黑盒 | ❌ | 当前解析器不读取 Cookie，只能配置平台代理（见 [第四节](#四当前不读取-cookie-的平台)） | |
+
 ## 一、管理台填写方法
 
 1. 登录目标平台网页版，并确认能正常打开准备解析的作品。

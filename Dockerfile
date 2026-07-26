@@ -43,6 +43,14 @@ RUN useradd --create-home --uid 10001 parsehub \
     && mkdir -p /data && chown parsehub:parsehub /data
 USER parsehub
 
+# Point HOME and the cache dir at the writable /data volume. Runtime libraries
+# (urlextract's TLD list, yt-dlp) write to ~/.cache on import/first use; with a
+# read-only root filesystem (compose.prod.yaml) writing to the image's
+# /home/parsehub would crash at startup. Set after the build steps so uv's build
+# cache is not redirected into an image layer.
+ENV HOME=/data \
+    XDG_CACHE_HOME=/data/.cache
+
 EXPOSE 8000
 ENV PARSEHUB_CONTAINER_ARCH="${TARGETOS}/${TARGETARCH}"
 CMD ["uvicorn", "parsehub_api.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
