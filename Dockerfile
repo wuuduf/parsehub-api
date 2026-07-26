@@ -23,8 +23,25 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/opt/venv/bin:$PATH"
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
+    && apt-get install -y --no-install-recommends ffmpeg curl unzip ca-certificates \
     && rm -rf /var/lib/apt/lists/*
+
+# JavaScript runtime for yt-dlp's YouTube n-challenge (nsig) solving via yt-dlp-ejs.
+# Without a JS runtime YouTube only returns storyboard formats and every video
+# fails with "Requested format is not available".
+ARG DENO_VERSION=v2.9.4
+RUN set -eux; \
+    ARCH="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    case "${ARCH}" in \
+      amd64) DENO_ARCH=x86_64-unknown-linux-gnu ;; \
+      arm64) DENO_ARCH=aarch64-unknown-linux-gnu ;; \
+      *) echo "unsupported arch: ${ARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/deno.zip "https://github.com/denoland/deno/releases/download/${DENO_VERSION}/deno-${DENO_ARCH}.zip"; \
+    unzip -o /tmp/deno.zip -d /usr/local/bin; \
+    rm /tmp/deno.zip; \
+    chmod +x /usr/local/bin/deno; \
+    deno --version
 
 # Pinned uv gives us reproducible, hash-verified installs straight from uv.lock.
 RUN pip install --no-cache-dir uv==0.11.29
