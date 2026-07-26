@@ -95,7 +95,7 @@ chmod +x scripts/*.sh
 ```
 
 `.env` 权限会被设为 `600`。跳到 [使用教程](#-使用教程) 即可。
-VPS 从零到 HTTPS 的完整流程另见 [`docs/VPS_DEPLOY.md`](docs/VPS_DEPLOY.md)。
+VPS 从零到 HTTPS 的完整流程另见 [`docs/VPS_DEPLOY.md`](docs/VPS_DEPLOY.md)；换机迁移见 [`docs/MIGRATION.md`](docs/MIGRATION.md)。
 
 ### 方式 B：手动部署生产镜像（compose.prod.yaml）
 
