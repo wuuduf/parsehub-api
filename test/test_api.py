@@ -137,7 +137,7 @@ class APITest(unittest.TestCase):
 
     def test_public_resolver_page_is_available(self):
         client, _ = make_client()
-        response = client.get("/")
+        response = client.get("/parse")
 
         self.assertEqual(response.status_code, 200)
         self.assertIn("万能链接解析", response.text)
@@ -148,6 +148,14 @@ class APITest(unittest.TestCase):
         self.assertEqual(script.status_code, 200)
         self.assertIn("下载所选", script.text)
         self.assertIn("autoparse", script.text)
+
+    def test_home_page_is_discover(self):
+        client, _ = make_client()
+        response = client.get("/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("各平台热榜", response.text)
+        self.assertIn("/static/discover.js", response.text)
 
     def test_video_qualities_are_real_playable_formats_and_deduplicated(self):
         client, _ = make_client()

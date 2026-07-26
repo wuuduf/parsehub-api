@@ -307,13 +307,15 @@ curl -L -o media.zip https://你的域名/api/v1/jobs/<job_id>/download -H 'Auth
 | POST | `/api/v1/resolve` | Bearer | 解析链接，返回统一 JSON（含扁平的 `caption/images/videos`） |
 | POST | `/api/v1/shortcut/resolve` | Bearer | 快捷指令专用精简响应 |
 | GET | `/api/v1/platforms` | Bearer | 支持的平台列表 |
+| GET | `/api/v1/showcase` | 无（按 IP 限流） | 各平台热榜（封面走媒体网关代理） |
 | GET/HEAD | `/api/v1/media/{token}` | 签名令牌 | 支持 Range 的媒体流（按来源 IP 限流） |
 | POST | `/api/v1/jobs` | Bearer | 创建打包下载任务 |
 | GET/DELETE | `/api/v1/jobs/{id}` | Bearer | 查询 / 取消任务 |
 | GET | `/api/v1/jobs/{id}/download` | Bearer | 下载任务 ZIP 产物 |
 | GET | `/metrics` | Bearer | Prometheus 文本指标 |
 | GET | `/health/live`、`/health/ready` | 无 | 存活 / 就绪探针 |
-| GET | `/`、`/admin` | 页面内鉴权 | 用户解析页 / 管理后台 |
+| GET | `/`、`/discover` | 无 | 发现页（各平台热榜，公开只读） |
+| GET | `/parse`、`/admin` | 页面内鉴权 | 用户解析页 / 管理后台 |
 | \* | `/api/admin/*` | `X-Admin-Token` | Key 与平台凭据管理 |
 
 详细设计见 [`docs/API_ARCHITECTURE.md`](docs/API_ARCHITECTURE.md)。

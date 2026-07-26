@@ -13,10 +13,15 @@ DISCOVER_HTML = (_STATIC / "discover.html").read_text(encoding="utf-8")
 
 
 @router.get("/", response_class=HTMLResponse, include_in_schema=False)
-async def resolver_page() -> str:
-    return WEB_HTML
+async def home_page() -> str:
+    return DISCOVER_HTML
 
 
 @router.get("/discover", response_class=HTMLResponse, include_in_schema=False)
 async def discover_page() -> str:
     return DISCOVER_HTML
+
+
+@router.get("/parse", response_class=HTMLResponse, include_in_schema=False)
+async def resolver_page() -> str:
+    return WEB_HTML
