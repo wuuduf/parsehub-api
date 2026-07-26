@@ -93,19 +93,22 @@ curl http://127.0.0.1:8000/api/v1/resolve \
 
 OpenAPI 文档默认位于 `http://127.0.0.1:8000/docs`。复制 `.env.example` 为 `.env` 后，也可以运行 `docker compose up -d --build`。
 
-API 已支持：
+API 端点（均需 `Authorization: Bearer <API Key>`，除媒体流与页面外）：
 
-- `delivery=direct|proxy|auto`：媒体直链或短期签名代理链接。
-- `GET|HEAD /api/v1/media/{token}`：支持 Range 的媒体流。
+- `POST /api/v1/resolve`：解析链接。`delivery=direct|proxy|auto` 控制返回媒体直链还是短期签名代理链接；`include_content` 控制是否返回正文。响应同时附带 `caption/images/videos/image_count/video_count` 便于快捷指令直接取用，以及 `cache` 命中信息。
+- `POST /api/v1/shortcut/resolve`：为 Apple 快捷指令提供的精简响应（`caption/images/videos/...`），媒体一律走代理链接。
+- `GET /api/v1/platforms`：支持的平台列表。
+- `GET|HEAD /api/v1/media/{token}`：支持 Range 的媒体流（按来源 IP 限流）。
 - `POST /api/v1/jobs`：异步下载并将多媒体打包为 ZIP。
 - `GET/DELETE /api/v1/jobs/{id}`：查询或取消任务。
 - `GET /api/v1/jobs/{id}/download`：获取任务产物。
 - `GET /metrics`：Prometheus 文本指标。
-- 可选 Redis 分布式缓存、限流、额度和媒体 Token。
-- `/admin` 网页管理台：加密管理各平台 Cookie/代理，生成、停用和删除用户 API Key。
+- `GET /health/live`、`GET /health/ready`：存活与就绪探针（无需鉴权）。
+- `/admin` + `/api/admin/*`（`X-Admin-Token` 鉴权）：加密管理各平台 Cookie/代理，生成、停用和删除用户 API Key。
 - `/` 用户解析页面：内容预览、媒体多选、视频清晰度切换、单项及打包下载。
+- 可选 Redis 分布式缓存、限流、额度和媒体 Token。
 
-详细设计见 [`docs/API_ARCHITECTURE.md`](docs/API_ARCHITECTURE.md)。
+详细设计见 [`docs/API_ARCHITECTURE.md`](docs/API_ARCHITECTURE.md)，错误码见 [`docs/ERROR_CODES.md`](docs/ERROR_CODES.md)。
 快捷指令接入见 [`docs/IOS_SHORTCUT.md`](docs/IOS_SHORTCUT.md)。
 可直接导入的文件：[`shortcut/ParseHub.shortcut`](shortcut/ParseHub.shortcut)。
 各平台 Cookie 获取与配置见 [`docs/COOKIE_GUIDE.md`](docs/COOKIE_GUIDE.md)。

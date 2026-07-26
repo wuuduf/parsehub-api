@@ -1,3 +1,6 @@
+# Pin the base image by digest for fully reproducible builds. Refresh deliberately:
+#   docker pull python:3.12-slim && docker inspect --format='{{index .RepoDigests 0}}' python:3.12-slim
+# then replace the tag below with python:3.12-slim@sha256:<digest>.
 FROM python:3.12-slim
 
 ARG TARGETOS
@@ -13,18 +16,31 @@ LABEL org.opencontainers.image.title="ParseHub API" \
       org.opencontainers.image.licenses="MIT"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    PATH="/opt/venv/bin:$PATH"
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /app
-COPY . /app
-RUN pip install --no-cache-dir ".[api,object-storage]"
+# Pinned uv gives us reproducible, hash-verified installs straight from uv.lock.
+RUN pip install --no-cache-dir uv==0.11.29
 
-RUN useradd --create-home --uid 10001 parsehub
-RUN mkdir -p /data && chown parsehub:parsehub /data
+WORKDIR /app
+
+# Dependency layer first (no project source yet) so it caches across code changes.
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev --no-install-project --extra api --extra object-storage
+
+# Then the application itself, installed against the already-resolved environment.
+COPY . /app
+RUN uv sync --locked --no-dev --extra api --extra object-storage
+
+RUN useradd --create-home --uid 10001 parsehub \
+    && mkdir -p /data && chown parsehub:parsehub /data
 USER parsehub
 
 EXPOSE 8000

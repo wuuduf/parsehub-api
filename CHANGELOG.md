@@ -1,0 +1,55 @@
+# Changelog
+
+本文件记录 ParseHub API 服务层（`parsehub_api`）与部署相关的显著变更。
+格式参考 [Keep a Changelog](https://keepachangelog.com/)，版本遵循语义化版本。
+
+## [Unreleased]
+
+### 安全
+
+- **修复 SSRF DNS rebinding**：媒体网关与打包任务不再「校验主机名后按主机名重新连接」。
+  新增 `netguard.open_stream`，解析一次并把连接锁定到已校验的公网 IP（连接 IP + 保留
+  Host 头与 TLS SNI），重定向每一跳同样校验并锁定 IP。
+- **认证失败锁定**：同一来源连续认证失败达到阈值后临时锁定（`AUTH_LOCKED`），认证成功即清零；
+  失败来源映射有硬上限，防止突发大量来源撑爆内存。
+- **媒体端点按来源 IP 限流**（`PARSEHUB_MEDIA_RATE_LIMIT_*`），避免无鉴权端点被滥用放大出站流量。
+- **错误信息脱敏**：解析失败消息在返回前剥离 Cookie 片段与 `scheme://user:pass@host` 形式的代理凭据。
+- **打包任务文件名清洗**：上游返回的扩展名/文件名统一去除路径分隔符与 `..`，防止写入逃逸临时目录。
+- **响应安全头**：全站 `X-Content-Type-Options`/`X-Frame-Options`/`Referrer-Policy`，HTML 页面附加严格 CSP。
+- **入站 `X-Request-ID` 清洗**，防止头注入/日志污染。
+
+### 稳定性
+
+- **AdminStore 异步化**：所有 SQLite 调用改由 `asyncio.to_thread` 执行，不再阻塞事件循环；
+  `last_used_at` 写入按分钟级节流，去掉热认证路径上的每请求 fsync。
+- **内存上限**：`TTLCache`、`DailyQuota`、限流器、`MediaTokenStore` 全部加入硬上限与淘汰，杜绝无界增长。
+- **Redis 原子化**：限流与配额的 `INCR`+`EXPIRE` 改用 Lua 脚本原子执行，避免进程中断留下永不过期的键。
+- **配置健壮性**：空字符串环境变量回退默认值，不再导致启动崩溃。
+
+### 供应链
+
+- Dockerfile 改用 `uv sync --locked` 从锁文件哈希校验安装，构建可复现；基础镜像与 uv 版本可 pin。
+- GitHub Actions 全部 pin 到 commit SHA；CI 增加 `ruff format --check`。
+- 生产 Compose 提示 pin 镜像版本/digest；开发 Compose 端口绑定改为 `127.0.0.1`。
+- 为 `requests`、`yt-dlp` 补充版本下限。
+
+### 前端
+
+- 用户页面与管理台全部重写为独立静态资源（`src/parsehub_api/static/`），液态玻璃视觉，
+  WebGL（[ybouane/liquidglass](https://github.com/ybouane/liquidglass)）+ CSS 毛玻璃降级双路径。
+  详见 `static/VENDORED.md`。
+
+### 代码质量
+
+- 抽出共享模块：`netguard`（SSRF/重定向）、`signing`（媒体令牌 HMAC），消除 `media.py`/`distributed.py`/`jobs.py` 的重复实现。
+- 删除 `schemas.py` 中未使用的响应模型；版本号从包元数据读取；`PlatformCredential.version` 更正为 `updated_at`。
+- 新增 `test/test_reliability.py`：认证锁定、缓存/配额上限、熔断、SSRF 校验、令牌签名等此前无覆盖的可靠性组件。
+
+### 文档
+
+- 新增 `docs/ERROR_CODES.md`（完整错误码表）、`static/VENDORED.md`（前端资源与第三方依赖说明）、本 CHANGELOG。
+- `.env.example` 补全全部环境变量；README 端点清单补全；`docs/API_ARCHITECTURE.md` 与实际实现对齐。
+
+## [2.1.1]
+
+- 社交媒体聚合解析库、HTTP API、管理后台与用户下载页面的既有版本（基线）。

@@ -1,6 +1,13 @@
 # ParseHub API 化架构方案
 
 > 实施状态（2026-07-11）：M1–M4 的核心能力已经落地，包括签名媒体代理、Range/HEAD、异步打包任务、Redis 分布式缓存/限流/额度/Token、平台熔断、多用户 Key、Prometheus 指标和可选 S3 产物存储。多副本 Job worker 仍建议按 `OPERATIONS.md` 独立部署或配置会话粘滞。
+>
+> **本文是设计方案，部分小节保留了早期提案措辞。以「实际实现」为准的权威来源：**
+> - **端点清单**：README「快速开始」小节
+> - **错误码**：[`ERROR_CODES.md`](ERROR_CODES.md)
+> - **环境变量**：[`.env.example`](../.env.example) 与 `settings.py`
+> - **前端资源**：[`../src/parsehub_api/static/VENDORED.md`](../src/parsehub_api/static/VENDORED.md)
+> 下文与这些来源冲突时，以这些来源为准。
 
 ## 1. 目标与边界
 
@@ -50,37 +57,33 @@ iOS Shortcut -> HTTP API -> Application Service -> ParseHub Core -> Platform Pro
 
 不推荐一开始使用 Serverless：`yt-dlp`、较大的 OpenCV 依赖、长请求、临时文件和媒体流量容易碰到包体、超时、内存与响应大小限制。更适合 Docker VPS/NAS；API 与媒体出口最好在同一节点。
 
-### 3.2 目录建议
+### 3.2 目录结构（实际）
+
+早期方案建议 `routers/`、`schemas/`、`services/`、`middleware/` 分包，实现时收敛为平铺单文件模块（体量不大，扁平更易读）：
 
 ```text
 src/
   parsehub/                 # 原解析内核，继续可作为库发布
   parsehub_api/
-    main.py                 # app factory / lifespan
+    main.py                 # app factory / lifespan / 中间件（request id、安全头、CSP、GZip）
     settings.py             # 环境变量配置
-    dependencies.py         # auth、service、request context
-    routers/
-      health.py
-      resolve.py
-      platforms.py
-      media.py
-      jobs.py               # 第二阶段
-    schemas/
-      common.py
-      resolve.py
-      media.py
-    services/
-      resolver.py           # 调用 ParseHub，超时、缓存、错误映射
-      media_gateway.py      # 安全流式代理、Range、Header 重建
-      credential_store.py   # 按平台获取服务端 Cookie/代理
-      token_store.py        # 短期 media token，避免把真实 URL 塞进路径
-    middleware/
-      request_id.py
-      access_log.py
-      rate_limit.py
-    errors.py
-tests/
-  api/
+    dependencies.py         # authorize / authorize_admin（含认证失败锁定）
+    routers.py              # 解析、媒体、任务、健康检查、metrics 路由
+    admin.py                # 管理台页面与 /api/admin/* 路由
+    schemas.py              # 请求体 Pydantic 模型
+    services.py             # ResolverService：调用 ParseHub，超时、缓存、single-flight、错误映射
+    media.py                # MediaGateway（流式代理）、MediaTokenStore、MediaTarget
+    netguard.py             # SSRF 校验 + 连接 IP 锁定（防 DNS rebinding）、重定向跟随
+    signing.py              # 媒体令牌 HMAC 签发/校验
+    jobs.py                 # JobManager：异步下载并打包 ZIP
+    admin_store.py          # SQLite：API Key 与加密平台凭据
+    cache.py / circuit.py / metrics.py / rate_limit.py   # 单机实现
+    distributed.py          # 上述组件的 Redis 实现
+    cookie_policies.py      # 各平台 Cookie 字段策略
+    artifacts.py            # 可选 S3 产物存储
+    errors.py               # APIError
+    static/                 # 前端静态资源（见 static/VENDORED.md）
+test/                       # 测试（test_*.py）
 Dockerfile
 compose.yaml
 .env.example
@@ -126,28 +129,38 @@ compose.yaml
       {
         "id": "m_1",
         "kind": "image",
-        "url": "https://api.example.com/api/v1/media/eyJ...",
-        "source_url": null,
+        "url": "https://api.example.com/api/v1/media/<token>",
         "thumbnail_url": "https://...",
         "extension": "jpg",
         "width": 1080,
         "height": 1440,
         "duration": 0,
-        "expires_at": "2026-07-11T12:00:00Z"
+        "paired_video_url": null,
+        "qualities": [],
+        "expires_at": 1752230400
       }
     ],
+    "caption": "正文",
+    "images": ["https://api.example.com/api/v1/media/<token>"],
+    "videos": [],
+    "image_count": 1,
+    "video_count": 0,
     "cache": {"hit": false, "ttl": 300}
   }
 }
 ```
 
-建议把现有 `media` 的“单对象或数组”统一成数组，快捷指令无需写两套分支；用 `kind` 显式区分 `image/video/animation/live_photo`。Live Photo 可增加 `paired_video_url`，而不是隐式复用普通媒体字段。
+说明（与实现一致）：
+- `media` 恒为数组；`kind` 取值 `image/video/animation/live_photo/unknown`。Live Photo 用 `paired_video_url` 携带配对视频。
+- `expires_at` 是整型 Unix 时间戳（秒），不是 ISO 字符串；仅在 `delivery=proxy|auto`（返回签名代理链接）时出现。
+- 视频的 `qualities` 为可直接播放的清晰度列表（含音轨）。
+- 顶层附带 `caption/images/videos/image_count/video_count`，是快捷指令友好的扁平视图，从 `media` 派生。
 
 ### 4.2 平台与健康检查
 
-- `GET /api/v1/platforms`：基于 `get_platforms()` 返回支持平台及能力。
+- `GET /api/v1/platforms`：基于 `get_platforms()` 返回支持平台及能力（需鉴权）。
 - `GET /health/live`：进程存活，不访问上游。
-- `GET /health/ready`：注册表加载、可选 Redis/存储连通。
+- `GET /health/ready`：返回平台数量、`token_secret` 是否已配置、各平台熔断快照。当前实现**不**主动 ping Redis/存储。
 
 ### 4.3 媒体获取
 
@@ -173,19 +186,20 @@ compose.yaml
 }
 ```
 
-推荐映射：
+完整错误码清单（27+ 个，含 HTTP 状态、含义、是否可重试）见 [`ERROR_CODES.md`](ERROR_CODES.md)。常见几个：
 
 | 场景 | HTTP | code |
 |---|---:|---|
-| 输入为空/格式错误 | 422 | `INVALID_INPUT` |
+| 输入为空/过长/格式错误 | 422 | `INVALID_INPUT` |
 | 不支持的平台 | 422 | `PLATFORM_UNSUPPORTED` |
-| 需要登录态 | 409 | `CREDENTIAL_REQUIRED` |
 | 上游风控/解析失败 | 502 | `UPSTREAM_PARSE_FAILED` |
 | 上游超时 | 504 | `UPSTREAM_TIMEOUT` |
 | 请求过频 | 429 | `RATE_LIMITED` |
 | 服务端内部错误 | 500 | `INTERNAL_ERROR` |
 
-响应绝不能包含 Cookie、代理地址、完整 Python 异常或上游响应正文。现有少数错误字符串会拼入 Cookie，API 边界必须先脱敏，后续再从内核中移除这种行为。
+> 早期方案里的 `CREDENTIAL_REQUIRED (409)` 未实现——凭据由管理台预先配置，解析失败统一走 `UPSTREAM_PARSE_FAILED`。
+
+响应绝不能包含 Cookie、代理地址、完整 Python 异常或上游响应正文。`services._safe_parse_message` 会在 API 边界剥离 Cookie 片段与 `scheme://user:pass@host` 形式的代理凭据。
 
 ## 5. 关键请求流程
 
@@ -235,24 +249,21 @@ API Key 会存在快捷指令中，个人自用可以接受；若公开分享快
 
 ## 7. 配置与凭据
 
-环境变量建议：
+完整环境变量清单见 [`.env.example`](../.env.example)（权威来源为 `settings.py`）。核心几项：
 
 ```dotenv
 PARSEHUB_API_KEYS=key1,key2
 PARSEHUB_TOKEN_SECRET=change-me
+PARSEHUB_ADMIN_TOKEN=independent-admin-password
 PARSEHUB_PARSE_TIMEOUT=35
 PARSEHUB_CACHE_TTL=300
 PARSEHUB_MAX_INPUT_LENGTH=8192
 PARSEHUB_MAX_CONCURRENT_PARSE=8
-PARSEHUB_PROXY_DEFAULT=
-PARSEHUB_PROXY_XHS=
-PARSEHUB_COOKIE_XHS=
-PARSEHUB_COOKIE_TWITTER=
-PARSEHUB_DOUYIN_DEVICE_ID=
-PARSEHUB_DOUYIN_IID=
 ```
 
-Cookie 应支持 Docker Secret/文件挂载，日志只输出“是否配置”和凭据版本号。缓存键包含凭据版本，轮换 Cookie 后不会继续命中旧结果。
+> 早期方案设想用 `PARSEHUB_PROXY_XHS` / `PARSEHUB_COOKIE_XHS` 这类按平台的环境变量下发凭据，**实现已改为由管理台（`/admin`）写入 SQLite 并用 Fernet 加密**，不存在这些环境变量。各平台的 Cookie/代理请在管理台配置。
+
+管理台的 Cookie 用服务端密钥加密存储，接口只回显“是否配置”，不回显明文。解析缓存键包含凭据指纹（Cookie/代理的哈希），轮换后不会继续命中旧结果。
 
 ## 8. 并发、缓存与任务
 
