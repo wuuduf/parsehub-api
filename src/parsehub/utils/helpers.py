@@ -69,6 +69,30 @@ class SecretCookie:
                     raise ValueError("cookie JSON必须是对象类型")
                 return {str(k).strip(): SecretStr("" if v is None else str(v).strip()) for k, v in data.items()}
 
+            # Netscape cookies.txt format (as exported by "Get cookies.txt LOCALLY",
+            # yt-dlp, etc.): tab-separated lines
+            #   domain  include_subdomains  path  secure  expiry  name  value
+            # Comment lines start with "#", except the "#HttpOnly_" prefix which marks
+            # a real HttpOnly cookie. If we extract at least one pair, use it; otherwise
+            # fall through to the header-string parser below.
+            if "\t" in s:
+                netscape: dict[str, SecretStr] = {}
+                for line in s.splitlines():
+                    raw = line.strip()
+                    if not raw:
+                        continue
+                    if raw.startswith("#HttpOnly_"):
+                        raw = raw[len("#HttpOnly_") :]
+                    elif raw.startswith("#"):
+                        continue
+                    fields = raw.split("\t")
+                    if len(fields) >= 7:
+                        name = fields[5].strip()
+                        if name:
+                            netscape[name] = SecretStr(fields[6].strip())
+                if netscape:
+                    return netscape
+
             if s.lower().startswith("cookie:"):
                 s = s[7:].strip()
 

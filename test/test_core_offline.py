@@ -76,6 +76,25 @@ class TestCoreUtilities(unittest.TestCase):
 
         self.assertEqual(cookie.get_value(), {"device_id": "123", "iid": "456"})
 
+    def test_secret_cookie_accepts_netscape_cookies_txt(self):
+        raw = "\n".join(
+            [
+                "# Netscape HTTP Cookie File",
+                "# This is a generated file!  Do not edit.",
+                "\t".join([".bilibili.com", "TRUE", "/", "FALSE", "1760000000", "DedeUserID", "42"]),
+                "#HttpOnly_.bilibili.com\tTRUE\t/\tTRUE\t1760000000\tSESSDATA\tabc%2Cdef",
+                "",
+            ]
+        )
+        cookie = SecretCookie(raw)
+
+        self.assertEqual(cookie.get_value(), {"DedeUserID": "42", "SESSDATA": "abc%2Cdef"})
+
+    def test_secret_cookie_header_string_still_parses(self):
+        cookie = SecretCookie("a=1; b=2")
+
+        self.assertEqual(cookie.get_value(), {"a": "1", "b": "2"})
+
 
 class TestBaseParserUrlCleaning(unittest.IsolatedAsyncioTestCase):
     async def test_get_raw_url_keeps_reserved_and_parse_only_parameters(self):

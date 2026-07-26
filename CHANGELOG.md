@@ -5,13 +5,17 @@
 
 ## [Unreleased]
 
+### 新增
+
+- **支持 Netscape `cookies.txt` 格式**：`SecretCookie` 现可解析浏览器扩展（如「Get cookies.txt LOCALLY」）与 yt-dlp 导出的 Tab 分隔 cookie（含 `#HttpOnly_` 行），可直接粘进管理台，无需手动转换成 `name=value` 头。
+
 ### 修复
 
 - **只读根文件系统下的启动崩溃**：`compose.prod.yaml` 的 `read_only: true` 会让 `urlextract`（导入时写 TLD 缓存）和 yt-dlp 无法写 `~/.cache` 而崩溃。Dockerfile 现将 `HOME`/`XDG_CACHE_HOME` 指向可写的 `/data` 卷，生产/开发/自建部署统一生效。
 
 ### 文档
 
-- `docs/COOKIE_GUIDE.md` 顶部新增各平台必需/推荐 Cookie 字段速查表。
+- `docs/COOKIE_GUIDE.md` 顶部新增各平台必需/推荐 Cookie 字段速查表，并说明用浏览器扩展抓取 + 直接粘贴 cookies.txt 的方法。
 
 ### 安全
 

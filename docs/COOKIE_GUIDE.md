@@ -47,7 +47,14 @@ key1=value1; key2=value2
 
 # 带 Cookie: 前缀也可以
 Cookie: key1=value1; key2=value2
+
+# 也支持 Netscape cookies.txt 格式（Tab 分隔），可直接粘贴浏览器扩展导出的内容
+# domain  include_subdomains  path  secure  expiry  name  value
+.bilibili.com	TRUE	/	FALSE	1760000000	SESSDATA	xxxx
+#HttpOnly_.bilibili.com	TRUE	/	TRUE	1760000000	bili_jct	yyyy
 ```
+
+> **推荐用浏览器扩展抓取（更全）**：像「Get cookies.txt LOCALLY」这类扩展会读取完整 cookie 存储，**包含 HttpOnly cookie**（`sessionid`、`SESSDATA`、`auth_token` 等常是 HttpOnly，手动从 `document.cookie` 或 Network 复制容易漏）。先在扩展里筛选到目标平台域名，导出后**把整段内容直接粘进 Cookie 框即可**——ParseHub 会自动解析 Netscape 格式（含 `#HttpOnly_` 行）。
 
 Cookie 留空并保存会保留原 Cookie，方便只修改代理；点击“清除配置”才会删除 Cookie 和代理。
 
