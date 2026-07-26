@@ -165,6 +165,10 @@ def create_app(*, settings: Settings | None = None, parser: ParseHub | None = No
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         response.headers.setdefault("X-Frame-Options", "DENY")
+        # Static assets change on deploy; force ETag revalidation so browsers never
+        # serve a stale bundle. HTML pages are dynamic and must not be cached either.
+        if request.url.path.startswith("/static/") or response.headers.get("content-type", "").startswith("text/html"):
+            response.headers["Cache-Control"] = "no-cache"
         if response.headers.get("content-type", "").startswith("text/html"):
             response.headers.setdefault("Content-Security-Policy", _PAGE_CSP)
             response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
