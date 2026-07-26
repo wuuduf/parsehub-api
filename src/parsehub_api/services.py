@@ -18,6 +18,9 @@ from .metrics import Metrics
 
 
 class ResolverService:
+    """Wraps the ParseHub core with caching, single-flight dedup, per-platform
+    concurrency limits, circuit breaking, timeouts, and credential-safe error mapping."""
+
     def __init__(
         self,
         parser: ParseHub,
@@ -42,7 +45,7 @@ class ResolverService:
     async def resolve(self, text: str, *, include_content: bool) -> tuple[dict[str, Any], bool]:
         detected = self.parser.get_platform(text)
         platform_id = detected.id if detected else "unknown"
-        credential = self.admin_store.get_credential(platform_id)
+        credential = await asyncio.to_thread(self.admin_store.get_credential, platform_id)
         credential_fingerprint = hashlib.sha256(
             f"{credential.cookie or ''}\0{credential.proxy or ''}".encode()
         ).hexdigest()
@@ -67,9 +70,7 @@ class ResolverService:
 
         return self._with_content(value, include_content), False
 
-    async def _parse(
-        self, text: str, key: str, platform_id: str, credential: PlatformCredential
-    ) -> dict[str, Any]:
+    async def _parse(self, text: str, key: str, platform_id: str, credential: PlatformCredential) -> dict[str, Any]:
         if not await self.circuit.allow(platform_id):
             raise APIError(503, "PLATFORM_CIRCUIT_OPEN", "该平台暂时不可用，请稍后重试", retryable=True)
         try:
@@ -199,7 +200,7 @@ class ResolverService:
             qualities.append(
                 {
                     "id": "default",
-                    "label": f'{getattr(item, "height", 0)}p' if getattr(item, "height", 0) else "默认",
+                    "label": f"{getattr(item, 'height', 0)}p" if getattr(item, "height", 0) else "默认",
                     "url": item.url,
                     "width": getattr(item, "width", 0),
                     "height": getattr(item, "height", 0),
@@ -225,7 +226,12 @@ class ResolverService:
 
 def _safe_parse_message(message: str) -> str:
     """Keep useful provider context without leaking credentials embedded by legacy parsers."""
+    # Legacy parsers sometimes append the cookie they used; cut everything from there on.
     message = re.split(r"(?:使用的)?cookie\s*[:：]", message, maxsplit=1, flags=re.IGNORECASE)[0]
+    # Redact proxy / auth URLs (http://user:pass@host) and bare userinfo credentials
+    # that upstream libraries can splice into exception text.
+    message = re.sub(r"\b[a-z][a-z0-9+.\-]*://[^\s]*@[^\s]*", "[已隐藏地址]", message, flags=re.IGNORECASE)
+    message = re.sub(r"\b\S+:\S+@\S+", "[已隐藏凭据]", message)
     message = message.strip().rstrip(":：")
     return message or "上游解析失败"
 

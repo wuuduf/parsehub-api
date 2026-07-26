@@ -71,6 +71,16 @@ async def shortcut_resolve(payload: ResolveRequest, request: Request) -> dict:
 
 @router.api_route("/api/v1/media/{token}", methods=["GET", "HEAD"], tags=["media"])
 async def media(token: str, request: Request) -> Response:
+    client_ip = request.client.host if request.client else "unknown"
+    allowed, retry_after = await request.app.state.media_rate_limiter.allow(f"media:{client_ip}")
+    if not allowed:
+        raise APIError(
+            429,
+            "RATE_LIMITED",
+            "媒体请求过于频繁，请稍后重试",
+            retryable=True,
+            details={"retry_after": retry_after},
+        )
     target = await request.app.state.media_tokens.resolve(token)
     await request.app.state.metrics.increment("media_total", method=request.method, result="requested")
     return cast(Response, await request.app.state.media_gateway.proxy(request, target))
@@ -84,7 +94,7 @@ async def create_job(payload: JobCreateRequest, request: Request) -> dict:
     targets = [
         MediaTarget(
             url=item["url"],
-            filename=f'{item["id"]}.{item.get("extension") or "bin"}',
+            filename=f"{item['id']}.{item.get('extension') or 'bin'}",
             headers=item.get("_headers", {}),
             proxy=item.get("_proxy"),
         )
@@ -126,7 +136,7 @@ async def metrics(request: Request) -> PlainTextResponse:
 async def _proxy_media(request: Request, data: dict) -> dict:
     media_items = []
     for item in data["media"]:
-        filename = f'{item["id"]}.{item["extension"] or "bin"}'
+        filename = f"{item['id']}.{item['extension'] or 'bin'}"
         token, expires = await request.app.state.media_tokens.issue(
             MediaTarget(
                 url=item["url"],
@@ -145,7 +155,7 @@ async def _proxy_media(request: Request, data: dict) -> dict:
             quality_token, quality_expires = await request.app.state.media_tokens.issue(
                 MediaTarget(
                     url=quality["url"],
-                    filename=f'{item["id"]}_{quality["id"]}.{quality.get("extension") or "mp4"}',
+                    filename=f"{item['id']}_{quality['id']}.{quality.get('extension') or 'mp4'}",
                     headers=quality.get("_headers", item.get("_headers", {})),
                     proxy=item.get("_proxy"),
                 )
@@ -162,7 +172,7 @@ async def _proxy_media(request: Request, data: dict) -> dict:
             paired_token, _ = await request.app.state.media_tokens.issue(
                 MediaTarget(
                     url=item["paired_video_url"],
-                    filename=f'{item["id"]}_live.mp4',
+                    filename=f"{item['id']}_live.mp4",
                     headers=item.get("_headers", {}),
                     proxy=item.get("_proxy"),
                 )

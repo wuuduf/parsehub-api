@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections import Counter, defaultdict
+from collections import Counter
 
 
 class Metrics:
@@ -27,23 +27,36 @@ class Metrics:
 
 
 class DailyQuota:
-    def __init__(self, limit: int) -> None:
+    def __init__(self, limit: int, max_identities: int = 50_000) -> None:
         self.limit = limit
-        self._usage: dict[str, dict[str, int]] = defaultdict(dict)
+        self.max_identities = max_identities
+        # identity -> (day, count); one entry per identity, rewritten each new day.
+        self._usage: dict[str, tuple[str, int]] = {}
         self._lock = asyncio.Lock()
 
     async def consume(self, identity: str, limit: int | None = None) -> tuple[bool, int]:
         effective_limit = limit or self.limit
         day = time.strftime("%Y-%m-%d", time.gmtime())
         async with self._lock:
-            usage = self._usage[identity]
-            current = usage.get(day, 0)
+            self._prune_locked(day)
+            stored_day, current = self._usage.get(identity, (day, 0))
+            if stored_day != day:
+                current = 0
             if current >= effective_limit:
+                self._usage[identity] = (day, current)
                 return False, 0
             current += 1
-            usage.clear()
-            usage[day] = current
+            self._usage[identity] = (day, current)
             return True, effective_limit - current
+
+    def _prune_locked(self, today: str) -> None:
+        # Drop stale (previous-day) entries; if still over budget, evict arbitrary entries.
+        if len(self._usage) < self.max_identities:
+            return
+        for key in [key for key, (day, _) in self._usage.items() if day != today]:
+            del self._usage[key]
+        while len(self._usage) >= self.max_identities:
+            self._usage.pop(next(iter(self._usage)))
 
 
 def _escape(value: str) -> str:

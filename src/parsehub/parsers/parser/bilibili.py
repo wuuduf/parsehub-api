@@ -55,9 +55,7 @@ class BiliParse(BaseParser):
                 try:
                     return await self.ytp_parse(raw_url)
                 except Exception as ytdlp_error:
-                    raise ParseError(
-                        f"Bilibili API 失败: {api_error}; yt-dlp 回退失败: {ytdlp_error}"
-                    ) from ytdlp_error
+                    raise ParseError(f"Bilibili API 失败: {api_error}; yt-dlp 回退失败: {ytdlp_error}") from ytdlp_error
 
     @staticmethod
     def _is_bvid(url: str) -> bool:

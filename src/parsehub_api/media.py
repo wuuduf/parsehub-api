@@ -1,23 +1,29 @@
 from __future__ import annotations
 
 import asyncio
-import base64
-import hashlib
-import hmac
-import ipaddress
 import json
-import socket
+import re
 import time
-import uuid
 from collections.abc import AsyncIterator
 from dataclasses import asdict, dataclass
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote
 
 import httpx
 from fastapi import Request
 from fastapi.responses import Response, StreamingResponse
 
 from .errors import APIError
+from .netguard import guarded_client, open_stream, validate_public_url
+from .signing import issue_token, verify_token
+
+__all__ = [
+    "MediaGateway",
+    "MediaTarget",
+    "MediaTokenStore",
+    "dump_target",
+    "load_target",
+    "validate_public_url",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,11 +49,7 @@ class MediaTokenStore:
         self._lock = asyncio.Lock()
 
     async def issue(self, target: MediaTarget) -> tuple[str, int]:
-        expires = int(time.time()) + self.ttl
-        token_id = uuid.uuid4().hex
-        payload = f"{token_id}.{expires}"
-        signature = hmac.new(self.secret, payload.encode(), hashlib.sha256).digest()
-        token = f"{payload}.{_b64(signature)}"
+        token, token_id, expires = issue_token(self.secret, self.ttl)
         async with self._lock:
             self._purge_locked()
             if len(self._targets) >= self.max_items:
@@ -57,15 +59,7 @@ class MediaTokenStore:
         return token, expires
 
     async def resolve(self, token: str) -> MediaTarget:
-        try:
-            token_id, expires_text, signature = token.split(".", 2)
-            expires = int(expires_text)
-        except (ValueError, TypeError) as exc:
-            raise APIError(404, "MEDIA_TOKEN_INVALID", "媒体链接无效") from exc
-        payload = f"{token_id}.{expires}"
-        expected = _b64(hmac.new(self.secret, payload.encode(), hashlib.sha256).digest())
-        if not hmac.compare_digest(signature, expected) or expires < int(time.time()):
-            raise APIError(410, "MEDIA_TOKEN_EXPIRED", "媒体链接已失效")
+        token_id = verify_token(self.secret, token)
         async with self._lock:
             item = self._targets.get(token_id)
             if item is None:
@@ -86,27 +80,19 @@ class MediaGateway:
         self.allow_private = allow_private
 
     async def proxy(self, request: Request, target: MediaTarget) -> Response:
-        await validate_public_url(target.url, allow_private=self.allow_private)
         headers = dict(target.headers)
         for name in ("range", "if-range", "if-none-match", "if-modified-since"):
             if value := request.headers.get(name):
                 headers[name] = value
-        client = httpx.AsyncClient(timeout=self.timeout, follow_redirects=False, proxy=target.proxy)
+        client = guarded_client(timeout=self.timeout, proxy=target.proxy, allow_private=self.allow_private)
         try:
-            current_url = target.url
-            for _ in range(6):
-                await validate_public_url(current_url, allow_private=self.allow_private)
-                upstream_request = client.build_request(request.method, current_url, headers=headers)
-                upstream = await client.send(upstream_request, stream=True)
-                if upstream.status_code not in {301, 302, 303, 307, 308}:
-                    break
-                location = upstream.headers.get("location")
-                await upstream.aclose()
-                if not location:
-                    raise APIError(502, "MEDIA_UPSTREAM_FAILED", "媒体重定向缺少目标地址")
-                current_url = urljoin(current_url, location)
-            else:
-                raise APIError(502, "MEDIA_REDIRECT_LIMIT", "媒体重定向次数过多")
+            upstream = await open_stream(
+                client,
+                request.method,
+                target.url,
+                headers=headers,
+                allow_private=self.allow_private,
+            )
         except httpx.TimeoutException as exc:
             await client.aclose()
             raise APIError(504, "MEDIA_UPSTREAM_TIMEOUT", "媒体服务器响应超时", retryable=True) from exc
@@ -150,37 +136,12 @@ class MediaGateway:
         return StreamingResponse(body(), status_code=upstream.status_code, headers=response_headers)
 
 
-async def validate_public_url(url: str, *, allow_private: bool = False) -> None:
-    parsed = urlsplit(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
-        raise APIError(400, "MEDIA_URL_REJECTED", "媒体地址不符合安全策略")
-    if allow_private:
-        return
-    try:
-        addresses = await asyncio.to_thread(
-            socket.getaddrinfo,
-            parsed.hostname,
-            parsed.port or (443 if parsed.scheme == "https" else 80),
-            type=socket.SOCK_STREAM,
-        )
-    except socket.gaierror as exc:
-        raise APIError(502, "MEDIA_DNS_FAILED", "媒体域名解析失败", retryable=True) from exc
-    for address in addresses:
-        ip = ipaddress.ip_address(address[4][0])
-        if not ip.is_global:
-            raise APIError(400, "MEDIA_URL_REJECTED", "媒体地址不符合安全策略")
-
-
 def dump_target(target: MediaTarget) -> str:
     return json.dumps(asdict(target), ensure_ascii=False)
 
 
 def load_target(value: str) -> MediaTarget:
     return MediaTarget(**json.loads(value))
-
-
-def _b64(value: bytes) -> str:
-    return base64.urlsafe_b64encode(value).rstrip(b"=").decode()
 
 
 def _integer(value: str | None) -> int | None:
@@ -202,7 +163,15 @@ def _response_headers(headers: httpx.Headers, filename: str) -> dict[str, str]:
         "last-modified",
     }
     result = {key: value for key, value in headers.items() if key.lower() in allowed}
+    result["X-Content-Type-Options"] = "nosniff"
     if "content-disposition" not in result:
-        safe_name = filename.replace('"', "")
-        result["Content-Disposition"] = f'inline; filename="{safe_name}"'
+        ascii_name = (
+            "".join(
+                character if character.isalnum() or character in ".-_" else "_"
+                for character in filename.encode("ascii", "replace").decode()
+            )
+            or "media.bin"
+        )
+        utf8_name = quote(re.sub(r'[\r\n"\\/]', "_", filename), safe="")
+        result["Content-Disposition"] = f"inline; filename=\"{ascii_name}\"; filename*=UTF-8''{utf8_name}"
     return result

@@ -1,26 +1,54 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import secrets
+from typing import NoReturn
 
 from fastapi import Request
 
 from .errors import APIError
 
 
+def _client_origin(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+async def _guard_before_auth(request: Request) -> str:
+    origin = _client_origin(request)
+    blocked, retry_after = await request.app.state.auth_guard.blocked(origin)
+    if blocked:
+        raise APIError(
+            429,
+            "AUTH_LOCKED",
+            "认证失败次数过多，请稍后重试",
+            retryable=True,
+            details={"retry_after": retry_after},
+        )
+    return origin
+
+
+async def _reject(request: Request, origin: str, error: APIError) -> NoReturn:
+    await request.app.state.auth_guard.record_failure(origin)
+    raise error
+
+
 async def authorize(request: Request) -> str:
     settings = request.app.state.settings
-    if not settings.api_keys and not request.app.state.admin_store.list_api_keys():
+    admin_store = request.app.state.admin_store
+    if not settings.api_keys and not await asyncio.to_thread(admin_store.list_api_keys):
         raise APIError(503, "AUTH_NOT_CONFIGURED", "服务端尚未配置 API Key")
 
+    origin = await _guard_before_auth(request)
     authorization = request.headers.get("Authorization", "")
     scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token:
-        raise APIError(401, "UNAUTHORIZED", "缺少有效的 Bearer API Key")
-    principal = request.app.state.admin_store.authenticate_api_key(token)
+        await _reject(request, origin, APIError(401, "UNAUTHORIZED", "缺少有效的 Bearer API Key"))
+    principal = await asyncio.to_thread(admin_store.authenticate_api_key, token)
     static_key = any(secrets.compare_digest(token, key) for key in settings.api_keys)
     if principal is None and not static_key:
-        raise APIError(401, "UNAUTHORIZED", "缺少有效的 Bearer API Key")
+        await _reject(request, origin, APIError(401, "UNAUTHORIZED", "缺少有效的 Bearer API Key"))
+    await request.app.state.auth_guard.reset(origin)
 
     allowed, retry_after = await request.app.state.rate_limiter.allow(token)
     if not allowed:
@@ -43,8 +71,10 @@ async def authorize(request: Request) -> str:
 
 async def authorize_admin(request: Request) -> None:
     configured = request.app.state.settings.admin_token
-    supplied = request.headers.get("X-Admin-Token", "")
     if not configured:
         raise APIError(503, "ADMIN_NOT_CONFIGURED", "服务端尚未配置管理员密钥")
+    origin = await _guard_before_auth(request)
+    supplied = request.headers.get("X-Admin-Token", "")
     if not supplied or not secrets.compare_digest(supplied, configured):
-        raise APIError(401, "ADMIN_UNAUTHORIZED", "管理员认证失败")
+        await _reject(request, origin, APIError(401, "ADMIN_UNAUTHORIZED", "管理员认证失败"))
+    await request.app.state.auth_guard.reset(origin)

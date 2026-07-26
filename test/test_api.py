@@ -141,8 +141,13 @@ class APITest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertIn("万能链接解析", response.text)
-        self.assertIn("下载所选", response.text)
-        self.assertIn("autoparse", response.text)
+        self.assertIn("/static/app.js", response.text)
+        self.assertIn("Content-Security-Policy", response.headers)
+
+        script = client.get("/static/app.js")
+        self.assertEqual(script.status_code, 200)
+        self.assertIn("下载所选", script.text)
+        self.assertIn("autoparse", script.text)
 
     def test_video_qualities_are_real_playable_formats_and_deduplicated(self):
         client, _ = make_client()
@@ -184,9 +189,7 @@ class APITest(unittest.TestCase):
     def test_admin_can_create_use_disable_and_delete_api_key(self):
         client, _ = make_client()
         admin = {"X-Admin-Token": "admin-test-token"}
-        created = client.post(
-            "/api/admin/keys", headers=admin, json={"name": "iPhone", "daily_quota": 10}
-        )
+        created = client.post("/api/admin/keys", headers=admin, json={"name": "iPhone", "daily_quota": 10})
 
         self.assertEqual(created.status_code, 201)
         raw_key = created.json()["data"]["api_key"]

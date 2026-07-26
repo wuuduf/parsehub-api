@@ -9,12 +9,11 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol
-from urllib.parse import urljoin, urlsplit
-
-import httpx
+from urllib.parse import urlsplit
 
 from .errors import APIError
-from .media import MediaTarget, validate_public_url
+from .media import MediaTarget
+from .netguard import guarded_client, open_stream
 
 JobStatus = Literal["queued", "running", "succeeded", "failed", "cancelled", "expired"]
 
@@ -59,6 +58,9 @@ class DownloadJob:
 
 
 class JobManager:
+    """Runs async download-and-zip jobs with per-job temp dirs, size/file/time caps,
+    SSRF-guarded fetches, TTL expiry, and optional S3 artifact offload."""
+
     def __init__(
         self,
         *,
@@ -67,12 +69,16 @@ class JobManager:
         max_bytes: int,
         max_concurrent: int,
         allow_private: bool,
+        timeout: int = 60,
+        chunk_size: int = 64 * 1024,
         artifact_store: ArtifactStore | None = None,
     ) -> None:
         self.ttl = ttl
         self.max_files = max_files
         self.max_bytes = max_bytes
         self.allow_private = allow_private
+        self.timeout = timeout
+        self.chunk_size = chunk_size
         self.artifact_store = artifact_store
         self.root = Path(tempfile.mkdtemp(prefix="parsehub-jobs-"))
         self._jobs: dict[str, DownloadJob] = {}
@@ -83,9 +89,7 @@ class JobManager:
         if not targets or len(targets) > self.max_files:
             raise APIError(422, "JOB_FILE_LIMIT", f"任务媒体数量必须在 1 到 {self.max_files} 之间")
         await self.cleanup()
-        job = DownloadJob(
-            id=f"job_{uuid.uuid4().hex}", owner=owner, targets=targets, total_files=len(targets)
-        )
+        job = DownloadJob(id=f"job_{uuid.uuid4().hex}", owner=owner, targets=targets, total_files=len(targets))
         async with self._lock:
             self._jobs[job.id] = job
         job.task = asyncio.create_task(self._run(job))
@@ -144,8 +148,7 @@ class JobManager:
             async with self._semaphore:
                 job.status = "running"
                 for index, target in enumerate(job.targets, 1):
-                    await validate_public_url(target.url, allow_private=self.allow_private)
-                    filename = target.filename or _filename(target.url, index)
+                    filename = _safe_component(target.filename) or _filename(target.url, index)
                     await self._download(target.url, files_dir / filename, job, target.headers, target.proxy)
                     job.completed_files = index
                     job.updated_at = time.time()
@@ -172,28 +175,15 @@ class JobManager:
     async def _download(
         self, url: str, path: Path, job: DownloadJob, headers: dict[str, str], proxy: str | None
     ) -> None:
-        async with httpx.AsyncClient(timeout=60, follow_redirects=False, proxy=proxy) as client:
-            current_url = url
-            for _ in range(6):
-                await validate_public_url(current_url, allow_private=self.allow_private)
-                request = client.build_request("GET", current_url, headers=headers)
-                response = await client.send(request, stream=True)
-                if response.status_code not in {301, 302, 303, 307, 308}:
-                    break
-                location = response.headers.get("location")
-                await response.aclose()
-                if not location:
-                    raise APIError(502, "MEDIA_UPSTREAM_FAILED", "媒体重定向缺少目标地址")
-                current_url = urljoin(current_url, location)
-            else:
-                raise APIError(502, "MEDIA_REDIRECT_LIMIT", "媒体重定向次数过多")
+        async with guarded_client(timeout=self.timeout, proxy=proxy, allow_private=self.allow_private) as client:
+            response = await open_stream(client, "GET", url, headers=headers, allow_private=self.allow_private)
             try:
                 response.raise_for_status()
                 length = _int(response.headers.get("content-length"))
                 if length and job.downloaded_bytes + length > self.max_bytes:
                     raise APIError(413, "JOB_SIZE_LIMIT", "任务下载大小超过限制")
                 with path.open("wb") as handle:
-                    async for chunk in response.aiter_bytes(64 * 1024):
+                    async for chunk in response.aiter_bytes(self.chunk_size):
                         job.downloaded_bytes += len(chunk)
                         if job.downloaded_bytes > self.max_bytes:
                             raise APIError(413, "JOB_SIZE_LIMIT", "任务下载大小超过限制")
@@ -210,6 +200,13 @@ class JobManager:
                 await self.artifact_store.delete(job.artifact_key)
             finally:
                 job.artifact_key = None
+
+
+def _safe_component(name: str) -> str:
+    """Strip any path separators/traversal so a caller-supplied name stays inside the job dir."""
+    candidate = Path(name).name  # drops directories and '..' segments
+    cleaned = "".join(character for character in candidate if character.isalnum() or character in ".-_")
+    return cleaned.lstrip(".")
 
 
 def _filename(url: str, index: int) -> str:

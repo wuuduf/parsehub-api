@@ -23,8 +23,11 @@ class CacheEntry:
 
 
 class TTLCache:
-    def __init__(self, ttl: int) -> None:
+    """In-process TTL cache with a hard item cap (evicts expired first, then oldest)."""
+
+    def __init__(self, ttl: int, max_items: int = 4096) -> None:
         self.ttl = ttl
+        self.max_items = max_items
         self._items: dict[str, CacheEntry] = {}
         self._lock = asyncio.Lock()
 
@@ -40,8 +43,15 @@ class TTLCache:
             return entry.value
 
     async def set(self, key: str, value: Any) -> None:
+        now = time.monotonic()
         async with self._lock:
-            self._items[key] = CacheEntry(value=value, expires_at=time.monotonic() + self.ttl)
+            if len(self._items) >= self.max_items:
+                for expired in [key for key, entry in self._items.items() if entry.expires_at <= now]:
+                    self._items.pop(expired, None)
+            if len(self._items) >= self.max_items:
+                oldest = min(self._items, key=lambda item: self._items[item].expires_at)
+                self._items.pop(oldest, None)
+            self._items[key] = CacheEntry(value=value, expires_at=now + self.ttl)
 
     async def clear(self) -> None:
         async with self._lock:

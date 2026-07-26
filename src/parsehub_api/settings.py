@@ -3,13 +3,28 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
+_TRUTHY = {"1", "true", "yes", "on"}
+
 
 def _csv(value: str) -> tuple[str, ...]:
     return tuple(item.strip() for item in value.split(",") if item.strip())
 
 
+def _bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in _TRUTHY
+
+
 def _positive_int(name: str, default: int) -> int:
-    value = int(os.getenv(name, default))
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an integer, got {raw!r}") from exc
     if value <= 0:
         raise ValueError(f"{name} must be greater than 0")
     return value
@@ -25,6 +40,8 @@ class Settings:
     max_concurrent_parse: int = 8
     rate_limit_requests: int = 60
     rate_limit_window: int = 60
+    media_rate_limit_requests: int = 240
+    media_rate_limit_window: int = 60
     docs_enabled: bool = True
     token_secret: str = "development-only-change-me"
     media_token_ttl: int = 600
@@ -56,13 +73,14 @@ class Settings:
             max_concurrent_parse=_positive_int("PARSEHUB_MAX_CONCURRENT_PARSE", 8),
             rate_limit_requests=_positive_int("PARSEHUB_RATE_LIMIT_REQUESTS", 60),
             rate_limit_window=_positive_int("PARSEHUB_RATE_LIMIT_WINDOW", 60),
-            docs_enabled=os.getenv("PARSEHUB_DOCS_ENABLED", "true").lower() in {"1", "true", "yes", "on"},
+            media_rate_limit_requests=_positive_int("PARSEHUB_MEDIA_RATE_LIMIT_REQUESTS", 240),
+            media_rate_limit_window=_positive_int("PARSEHUB_MEDIA_RATE_LIMIT_WINDOW", 60),
+            docs_enabled=_bool("PARSEHUB_DOCS_ENABLED", True),
             token_secret=os.getenv("PARSEHUB_TOKEN_SECRET", "development-only-change-me"),
             media_token_ttl=_positive_int("PARSEHUB_MEDIA_TOKEN_TTL", 600),
             media_timeout=_positive_int("PARSEHUB_MEDIA_TIMEOUT", 60),
             media_max_bytes=_positive_int("PARSEHUB_MEDIA_MAX_BYTES", 1024 * 1024 * 1024),
-            allow_private_media=os.getenv("PARSEHUB_ALLOW_PRIVATE_MEDIA", "false").lower()
-            in {"1", "true", "yes", "on"},
+            allow_private_media=_bool("PARSEHUB_ALLOW_PRIVATE_MEDIA", False),
             job_ttl=_positive_int("PARSEHUB_JOB_TTL", 3600),
             job_max_files=_positive_int("PARSEHUB_JOB_MAX_FILES", 50),
             job_max_bytes=_positive_int("PARSEHUB_JOB_MAX_BYTES", 2 * 1024 * 1024 * 1024),

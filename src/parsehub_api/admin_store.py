@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import secrets
 import sqlite3
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -27,12 +28,17 @@ class PlatformCredential:
     platform: str
     cookie: str | None
     proxy: str | None
-    version: int = 0
+    updated_at: int | None = None
 
 
 class AdminStore:
-    def __init__(self, path: str, secret: str) -> None:
+    """SQLite-backed store for API keys (HMAC-digested) and per-platform credentials
+    (Fernet-encrypted). Synchronous and thread-safe (RLock); async callers must wrap
+    calls in ``asyncio.to_thread`` to avoid blocking the event loop."""
+
+    def __init__(self, path: str, secret: str, last_used_resolution: int = 60) -> None:
         self.path = path
+        self._last_used_resolution = last_used_resolution
         self._hmac_secret = secret.encode()
         fernet_key = base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest())
         self._fernet = Fernet(fernet_key)
@@ -40,35 +46,41 @@ class AdminStore:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._connection = sqlite3.connect(path, check_same_thread=False)
         self._connection.row_factory = sqlite3.Row
+        self._connection.execute("PRAGMA busy_timeout=5000")
+        self._db_lock = threading.RLock()
         self._initialize()
 
     def close(self) -> None:
-        self._connection.close()
+        with self._db_lock:
+            self._connection.close()
 
     def create_api_key(self, name: str, daily_quota: int | None = None) -> tuple[dict, str]:
         raw_key = f"ph_{secrets.token_urlsafe(32)}"
         key_id = f"key_{uuid.uuid4().hex}"
         now = int(time.time())
-        self._connection.execute(
-            """INSERT INTO api_keys(id, name, key_digest, prefix, enabled, daily_quota, created_at)
-            VALUES (?, ?, ?, ?, 1, ?, ?)""",
-            (key_id, name.strip(), self._digest(raw_key), raw_key[:10], daily_quota, now),
-        )
-        self._connection.commit()
+        with self._db_lock:
+            self._connection.execute(
+                """INSERT INTO api_keys(id, name, key_digest, prefix, enabled, daily_quota, created_at)
+                VALUES (?, ?, ?, ?, 1, ?, ?)""",
+                (key_id, name.strip(), self._digest(raw_key), raw_key[:10], daily_quota, now),
+            )
+            self._connection.commit()
         return self.get_api_key(key_id), raw_key
 
     def list_api_keys(self) -> list[dict]:
-        rows = self._connection.execute(
-            """SELECT id, name, prefix, enabled, daily_quota, created_at, last_used_at
-            FROM api_keys ORDER BY created_at DESC"""
-        ).fetchall()
+        with self._db_lock:
+            rows = self._connection.execute(
+                """SELECT id, name, prefix, enabled, daily_quota, created_at, last_used_at
+                FROM api_keys ORDER BY created_at DESC"""
+            ).fetchall()
         return [dict(row) for row in rows]
 
     def get_api_key(self, key_id: str) -> dict:
-        row = self._connection.execute(
-            "SELECT id, name, prefix, enabled, daily_quota, created_at, last_used_at FROM api_keys WHERE id = ?",
-            (key_id,),
-        ).fetchone()
+        with self._db_lock:
+            row = self._connection.execute(
+                "SELECT id, name, prefix, enabled, daily_quota, created_at, last_used_at FROM api_keys WHERE id = ?",
+                (key_id,),
+            ).fetchone()
         if row is None:
             raise KeyError(key_id)
         return dict(row)
@@ -82,42 +94,51 @@ class AdminStore:
         daily_quota: int | None = None,
         set_quota: bool = False,
     ) -> dict:
-        current = self.get_api_key(key_id)
-        self._connection.execute(
-            "UPDATE api_keys SET name = ?, enabled = ?, daily_quota = ? WHERE id = ?",
-            (
-                name.strip() if name is not None else current["name"],
-                int(enabled) if enabled is not None else current["enabled"],
-                daily_quota if set_quota else current["daily_quota"],
-                key_id,
-            ),
-        )
-        self._connection.commit()
+        with self._db_lock:
+            current = self.get_api_key(key_id)
+            self._connection.execute(
+                "UPDATE api_keys SET name = ?, enabled = ?, daily_quota = ? WHERE id = ?",
+                (
+                    name.strip() if name is not None else current["name"],
+                    int(enabled) if enabled is not None else current["enabled"],
+                    daily_quota if set_quota else current["daily_quota"],
+                    key_id,
+                ),
+            )
+            self._connection.commit()
         return self.get_api_key(key_id)
 
     def delete_api_key(self, key_id: str) -> bool:
-        cursor = self._connection.execute("DELETE FROM api_keys WHERE id = ?", (key_id,))
-        self._connection.commit()
+        with self._db_lock:
+            cursor = self._connection.execute("DELETE FROM api_keys WHERE id = ?", (key_id,))
+            self._connection.commit()
         return cursor.rowcount > 0
 
     def authenticate_api_key(self, raw_key: str) -> APIKeyPrincipal | None:
-        row = self._connection.execute(
-            "SELECT id, name, daily_quota FROM api_keys WHERE key_digest = ? AND enabled = 1",
-            (self._digest(raw_key),),
-        ).fetchone()
-        if row is None:
-            return None
-        self._connection.execute("UPDATE api_keys SET last_used_at = ? WHERE id = ?", (int(time.time()), row["id"]))
-        self._connection.commit()
+        now = int(time.time())
+        with self._db_lock:
+            row = self._connection.execute(
+                "SELECT id, name, daily_quota, last_used_at FROM api_keys WHERE key_digest = ? AND enabled = 1",
+                (self._digest(raw_key),),
+            ).fetchone()
+            if row is None:
+                return None
+            # Throttle the write: one UPDATE+commit per request would put a synchronous
+            # fsync on the hot auth path. A minute of granularity on "last used" is plenty.
+            last_used = row["last_used_at"] or 0
+            if now - last_used >= self._last_used_resolution:
+                self._connection.execute("UPDATE api_keys SET last_used_at = ? WHERE id = ?", (now, row["id"]))
+                self._connection.commit()
         return APIKeyPrincipal(identity=row["id"], name=row["name"], daily_quota=row["daily_quota"])
 
     def list_credentials(self, platforms: list[dict]) -> list[dict]:
-        rows = {
-            row["platform"]: row
-            for row in self._connection.execute(
-                "SELECT platform, cookie_ciphertext, proxy, updated_at FROM platform_credentials"
-            ).fetchall()
-        }
+        with self._db_lock:
+            rows = {
+                row["platform"]: row
+                for row in self._connection.execute(
+                    "SELECT platform, cookie_ciphertext, proxy, updated_at FROM platform_credentials"
+                ).fetchall()
+            }
         return [
             {
                 "platform": item["id"],
@@ -131,31 +152,35 @@ class AdminStore:
         ]
 
     def set_credential(self, platform: str, cookie: str | None, proxy: str | None) -> None:
-        current = self._connection.execute(
-            "SELECT cookie_ciphertext FROM platform_credentials WHERE platform = ?", (platform,)
-        ).fetchone()
-        encrypted = (
-            self._fernet.encrypt(cookie.encode()).decode()
-            if cookie
-            else (current["cookie_ciphertext"] if current is not None else None)
-        )
-        self._connection.execute(
-            """INSERT INTO platform_credentials(platform, cookie_ciphertext, proxy, updated_at)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(platform) DO UPDATE SET cookie_ciphertext=excluded.cookie_ciphertext,
-            proxy=excluded.proxy, updated_at=excluded.updated_at""",
-            (platform, encrypted, proxy.strip() if proxy else None, int(time.time())),
-        )
-        self._connection.commit()
+        with self._db_lock:
+            current = self._connection.execute(
+                "SELECT cookie_ciphertext FROM platform_credentials WHERE platform = ?", (platform,)
+            ).fetchone()
+            encrypted = (
+                self._fernet.encrypt(cookie.encode()).decode()
+                if cookie
+                else (current["cookie_ciphertext"] if current is not None else None)
+            )
+            self._connection.execute(
+                """INSERT INTO platform_credentials(platform, cookie_ciphertext, proxy, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(platform) DO UPDATE SET cookie_ciphertext=excluded.cookie_ciphertext,
+                proxy=excluded.proxy, updated_at=excluded.updated_at""",
+                (platform, encrypted, proxy.strip() if proxy else None, int(time.time())),
+            )
+            self._connection.commit()
 
     def clear_credential(self, platform: str) -> None:
-        self._connection.execute("DELETE FROM platform_credentials WHERE platform = ?", (platform,))
-        self._connection.commit()
+        with self._db_lock:
+            self._connection.execute("DELETE FROM platform_credentials WHERE platform = ?", (platform,))
+            self._connection.commit()
 
     def get_credential(self, platform: str) -> PlatformCredential:
-        row = self._connection.execute(
-            "SELECT cookie_ciphertext, proxy, updated_at FROM platform_credentials WHERE platform = ?", (platform,)
-        ).fetchone()
+        with self._db_lock:
+            row = self._connection.execute(
+                "SELECT cookie_ciphertext, proxy, updated_at FROM platform_credentials WHERE platform = ?",
+                (platform,),
+            ).fetchone()
         if row is None:
             return PlatformCredential(platform, None, None)
         cookie = None
@@ -170,8 +195,9 @@ class AdminStore:
         return hmac.new(self._hmac_secret, value.encode(), hashlib.sha256).hexdigest()
 
     def _initialize(self) -> None:
-        self._connection.executescript(
-            """
+        with self._db_lock:
+            self._connection.executescript(
+                """
             PRAGMA journal_mode=WAL;
             PRAGMA foreign_keys=ON;
             CREATE TABLE IF NOT EXISTS api_keys (
@@ -191,5 +217,5 @@ class AdminStore:
                 updated_at INTEGER NOT NULL
             );
             """
-        )
+            )
         self._connection.commit()

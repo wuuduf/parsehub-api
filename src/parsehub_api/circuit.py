@@ -12,6 +12,9 @@ class CircuitState:
 
 
 class CircuitBreaker:
+    """Per-platform breaker: after ``threshold`` consecutive failures a platform is
+    tripped open for ``cooldown`` seconds, then allowed a single half-open probe."""
+
     def __init__(self, threshold: int, cooldown: int) -> None:
         self.threshold = threshold
         self.cooldown = cooldown
