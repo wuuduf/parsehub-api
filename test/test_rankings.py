@@ -4,7 +4,7 @@ payload shapes captured from the live platform endpoints."""
 import asyncio
 import unittest
 
-from parsehub_api.rankings import FetchContext, bilibili, weibo, youtube, zhihu
+from parsehub_api.rankings import FetchContext, bilibili, douyin, twitter, weibo, youtube, zhihu
 
 
 class BilibiliParseTest(unittest.TestCase):
@@ -103,6 +103,37 @@ class YouTubeParseTest(unittest.TestCase):
     def test_fetch_without_key_raises(self):
         with self.assertRaises(youtube.YouTubeNotConfigured):
             asyncio.run(youtube.fetch(FetchContext(platform="youtube", limit=5)))
+
+
+class DouyinParseTest(unittest.TestCase):
+    def test_parse(self):
+        payload = {"data": {"word_list": [{"word": "热点一", "hot_value": 9}, {"nope": 1}]}}
+        items = douyin.parse(payload, 10)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].title, "热点一")
+        self.assertTrue(items[0].url.startswith("https://www.douyin.com/search/"))
+        self.assertIsNone(items[0].cover_url)
+
+
+class TwitterParseTest(unittest.TestCase):
+    def test_parse_converts_url_and_falls_back(self):
+        payload = [
+            {
+                "trends": [
+                    {"name": "#Example", "url": "http://twitter.com/search?q=%23Example"},
+                    {"name": "无链接词"},
+                ]
+            }
+        ]
+        items = twitter.parse(payload, 10)
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0].url, "https://x.com/search?q=%23Example")
+        self.assertTrue(items[1].url.startswith("https://x.com/search?q="))
+        self.assertIsNone(items[0].cover_url)
+
+    def test_ct0_extracted(self):
+        self.assertEqual(twitter._ct0("a=1; ct0=abc123; b=2"), "abc123")
+        self.assertEqual(twitter._ct0(None), "")
 
 
 if __name__ == "__main__":

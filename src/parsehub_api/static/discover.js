@@ -11,6 +11,8 @@ const PLATFORM_STYLE = {
   youtube: { color: "#ff0000", glyph: "YT" },
   zhihu: { color: "#0084ff", glyph: "知" },
   weibo: { color: "#e6162d", glyph: "微" },
+  douyin: { color: "#fe2c55", glyph: "抖" },
+  twitter: { color: "#1d9bf0", glyph: "X" },
 };
 
 startAurora($("aurora"), [
