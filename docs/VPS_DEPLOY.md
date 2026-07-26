@@ -125,10 +125,10 @@ docker compose -f compose.prod.yaml ps
 curl http://127.0.0.1:8000/health/live
 ```
 
-应返回：
+应返回（`request_id` 每次不同）：
 
 ```json
-{"ok":true,"data":{"status":"ok"}}
+{"ok":true,"request_id":"req_...","data":{"status":"ok"}}
 ```
 
 生产 Compose 只监听 `127.0.0.1:8000`，不会把未加密 API 直接暴露到公网。
