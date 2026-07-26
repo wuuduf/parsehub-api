@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#05060f">
+<title>ParseHub · 发现热榜</title>
+<link rel="stylesheet" href="/static/theme.css">
+</head>
+<body>
+
+<div id="root">
+  <canvas id="aurora" aria-hidden="true"></canvas>
+
+  <header class="topbar glass-panel shell" id="glassHeader">
+    <div class="brand">
+      <div class="mark">P</div>
+      <div>
+        <h1>ParseHub 发现</h1>
+        <small>各平台实时热榜</small>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button class="btn icon-btn" id="themeBtn" type="button" aria-label="切换主题">🌙</button>
+      <a class="btn" href="/">解析链接</a>
+    </div>
+  </header>
+
+  <section class="hero shell" style="padding-bottom:10px">
+    <h2>发现 · <span class="grad">各平台热榜</span></h2>
+    <p>点击标题直达原帖，榜单由服务端定时抓取并统一代理封面。</p>
+  </section>
+
+  <section class="filters shell" id="filters"></section>
+</div>
+
+<main class="page-flow">
+  <section id="board" class="discover shell">
+    <div class="board-empty">正在加载热榜…</div>
+  </section>
+  <footer class="foot">ParseHub · 发现页 · 由你的私有服务驱动</footer>
+</main>
+
+<div id="toast" class="toast" role="status"></div>
+<script type="module" src="/static/discover.js"></script>
+</body>
+</html>

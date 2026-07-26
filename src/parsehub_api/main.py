@@ -32,6 +32,7 @@ from .rate_limit import AuthFailureGuard, InMemoryRateLimiter
 from .routers import router
 from .services import ResolverService
 from .settings import Settings
+from .showcase import ShowcaseService
 from .web import router as web_router
 
 logger = logging.getLogger("parsehub_api")
@@ -91,10 +92,14 @@ def create_app(*, settings: Settings | None = None, parser: ParseHub | None = No
     )
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app_: FastAPI) -> AsyncIterator[None]:
         if redis is not None:
             await redis.ping()
+        if settings.showcase_enabled:
+            app_.state.showcase.start()
         yield
+        if settings.showcase_enabled:
+            await app_.state.showcase.close()
         await jobs.close()
         admin_store.close()
         if redis is not None:
@@ -149,6 +154,7 @@ def create_app(*, settings: Settings | None = None, parser: ParseHub | None = No
         metrics=app.state.metrics,
         admin_store=admin_store,
     )
+    app.state.showcase = ShowcaseService(settings=settings, admin_store=admin_store, circuit=app.state.circuit)
 
     @app.middleware("http")
     async def request_context(request: Request, call_next: Any) -> Any:

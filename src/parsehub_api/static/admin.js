@@ -87,7 +87,31 @@ function logout() {
 async function showApp() {
   $("login").hidden = true;
   $("app").hidden = false;
-  await Promise.all([loadStatus(), loadKeys(), loadPlatforms()]);
+  await Promise.all([loadStatus(), loadKeys(), loadPlatforms(), loadShowcase()]);
+}
+
+async function loadShowcase() {
+  try {
+    const data = await api("/api/admin/showcase");
+    $("ytKeyNote").textContent = data.youtube_configured
+      ? ""
+      : "YouTube 未配置 API Key，暂不展示";
+    $("showcaseList").innerHTML = data.platforms.map((p) => {
+      const status = p.ok === true ? `${p.count} 条` : p.ok === false ? "抓取失败" : "未刷新";
+      return `<div class="item">
+        <div>
+          <div class="name">${esc(p.label)} <span class="pill ${p.enabled ? "on" : ""}">${p.enabled ? "展示中" : "已隐藏"}</span></div>
+          <div class="muted hint">${status} · 上次更新 ${fmt(p.fetched_at)}</div>
+        </div>
+        <div class="row" style="margin:0; align-items:center; gap:8px">
+          <input type="number" min="1" max="50" value="${p.item_limit}" data-limit="${esc(p.platform)}" style="width:72px" aria-label="条数">
+          <button class="btn small" data-toggle-sc="${esc(p.platform)}" data-en="${p.enabled ? 0 : 1}">${p.enabled ? "隐藏" : "展示"}</button>
+        </div>
+      </div>`;
+    }).join("");
+  } catch (error) {
+    $("showcaseList").innerHTML = `<div class="muted">${esc(error.message)}</div>`;
+  }
 }
 
 /* ---------- status & keys ---------- */
@@ -241,6 +265,44 @@ $("keys").addEventListener("click", (event) => {
 $("platforms").addEventListener("click", (event) => {
   const button = event.target.closest("[data-credential]");
   if (button) openCredential(platformRows[Number(button.dataset.credential)]);
+});
+
+async function setShowcase(platform, body) {
+  try {
+    await api(`/api/admin/showcase/${platform}`, { method: "PUT", body: JSON.stringify(body) });
+    loadShowcase();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+$("showcaseList").addEventListener("click", (event) => {
+  const toggle = event.target.closest("[data-toggle-sc]");
+  if (toggle) setShowcase(toggle.dataset.toggleSc, { enabled: toggle.dataset.en === "1" });
+});
+
+$("showcaseList").addEventListener("change", (event) => {
+  const input = event.target.closest("[data-limit]");
+  if (input) {
+    const value = Math.max(1, Math.min(50, Number(input.value) || 12));
+    setShowcase(input.dataset.limit, { item_limit: value });
+  }
+});
+
+$("refreshShowcaseBtn").addEventListener("click", async () => {
+  const btn = $("refreshShowcaseBtn");
+  btn.disabled = true;
+  btn.textContent = "刷新中…";
+  try {
+    await api("/api/admin/showcase/refresh", { method: "POST" });
+    toast("已刷新");
+    loadShowcase();
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "立即刷新榜单";
+  }
 });
 
 /* ---------- boot ---------- */

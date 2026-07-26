@@ -63,6 +63,16 @@
       <p class="muted hint">Cookie 使用服务端密钥加密保存，列表不会回显明文。</p>
       <div id="platforms" class="platforms"></div>
     </div>
+
+    <div class="glass-card card-pad wide">
+      <h2>发现页热榜</h2>
+      <p class="muted hint">选择在 <b>/discover</b> 展示的平台与条数。YouTube 需配置 Data API Key（Google 已下线 trending 页）。</p>
+      <div class="row" style="margin-bottom:14px">
+        <button class="btn small" id="refreshShowcaseBtn" type="button">立即刷新榜单</button>
+        <span id="ytKeyNote" class="muted hint"></span>
+      </div>
+      <div id="showcaseList" class="list"></div>
+    </div>
   </section>
 </main>
 

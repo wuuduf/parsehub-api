@@ -30,3 +30,8 @@ class APIKeyUpdateRequest(BaseModel):
 class CredentialUpdateRequest(BaseModel):
     cookie: str | None = Field(default=None, max_length=100_000)
     proxy: str | None = Field(default=None, max_length=2048)
+
+
+class ShowcaseConfigRequest(BaseModel):
+    enabled: bool | None = None
+    item_limit: int | None = Field(default=None, ge=1, le=50)

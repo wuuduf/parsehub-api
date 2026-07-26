@@ -7,6 +7,7 @@
 
 ### 新增
 
+- **发现页热榜 `/discover`（公开只读）**：定时抓取各平台热榜并以"封面+标题超链接+作者"卡片展示，封面按 帖子封面 → 作者头像 → 平台图标 回退；封面/头像统一走媒体网关代理。首批 Provider：Bilibili、YouTube（需 Data API Key）、知乎、微博。管理台可选择展示哪些平台、每平台条数并一键刷新。
 - **白天/夜间主题切换**：用户页与管理台顶部新增日夜切换按钮，默认跟随系统偏好并记忆到 localStorage；背景（Canvas 氛围）与全部组件均有亮色配色。
 - **支持 Netscape `cookies.txt` 格式**：`SecretCookie` 现可解析浏览器扩展（如「Get cookies.txt LOCALLY」）与 yt-dlp 导出的 Tab 分隔 cookie（含 `#HttpOnly_` 行），可直接粘进管理台，无需手动转换成 `name=value` 头。
 

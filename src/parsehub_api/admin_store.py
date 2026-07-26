@@ -191,6 +191,54 @@ class AdminStore:
                 cookie = None
         return PlatformCredential(platform, cookie, row["proxy"], row["updated_at"])
 
+    def get_showcase_config(self, platforms: list[str], default_limit: int = 12) -> dict[str, dict]:
+        """Merge stored showcase config over defaults (all platforms enabled by default)."""
+        with self._db_lock:
+            rows = {
+                row["platform"]: row
+                for row in self._connection.execute(
+                    "SELECT platform, enabled, position, item_limit FROM showcase_config"
+                ).fetchall()
+            }
+        config: dict[str, dict] = {}
+        for index, platform in enumerate(platforms):
+            row = rows.get(platform)
+            config[platform] = {
+                "enabled": bool(row["enabled"]) if row else True,
+                "position": row["position"] if row else index,
+                "item_limit": row["item_limit"] if row and row["item_limit"] else default_limit,
+            }
+        return config
+
+    def set_showcase_config(
+        self,
+        platform: str,
+        *,
+        enabled: bool | None = None,
+        position: int | None = None,
+        item_limit: int | None = None,
+    ) -> None:
+        with self._db_lock:
+            current = self._connection.execute(
+                "SELECT enabled, position, item_limit FROM showcase_config WHERE platform = ?", (platform,)
+            ).fetchone()
+            base_enabled = current["enabled"] if current else 1
+            base_position = current["position"] if current else 0
+            base_limit = current["item_limit"] if current else 12
+            self._connection.execute(
+                """INSERT INTO showcase_config(platform, enabled, position, item_limit)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(platform) DO UPDATE SET enabled=excluded.enabled,
+                position=excluded.position, item_limit=excluded.item_limit""",
+                (
+                    platform,
+                    int(enabled) if enabled is not None else base_enabled,
+                    position if position is not None else base_position,
+                    item_limit if item_limit is not None else base_limit,
+                ),
+            )
+            self._connection.commit()
+
     def _digest(self, value: str) -> str:
         return hmac.new(self._hmac_secret, value.encode(), hashlib.sha256).hexdigest()
 
@@ -215,6 +263,12 @@ class AdminStore:
                 cookie_ciphertext TEXT,
                 proxy TEXT,
                 updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS showcase_config (
+                platform TEXT PRIMARY KEY,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                position INTEGER NOT NULL DEFAULT 0,
+                item_limit INTEGER
             );
             """
             )

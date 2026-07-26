@@ -9,7 +9,8 @@ from fastapi.responses import HTMLResponse, Response
 from .cookie_policies import get_cookie_policy, validate_cookie
 from .dependencies import authorize_admin
 from .errors import APIError
-from .schemas import APIKeyCreateRequest, APIKeyUpdateRequest, CredentialUpdateRequest
+from .rankings import PLATFORM_LABELS
+from .schemas import APIKeyCreateRequest, APIKeyUpdateRequest, CredentialUpdateRequest, ShowcaseConfigRequest
 
 router = APIRouter()
 
@@ -38,6 +39,52 @@ async def admin_status(request: Request) -> dict:
             "redis": request.app.state.redis is not None,
         },
     )
+
+
+@router.get("/api/admin/showcase", tags=["admin"], dependencies=[Depends(authorize_admin)])
+async def get_showcase(request: Request) -> dict:
+    labels = PLATFORM_LABELS
+    config = await asyncio.to_thread(request.app.state.admin_store.get_showcase_config, list(labels))
+    sections = {s.platform: s for s in await request.app.state.showcase.snapshot()}
+    platforms = [
+        {
+            "platform": platform,
+            "label": label,
+            "enabled": config[platform]["enabled"],
+            "item_limit": config[platform]["item_limit"],
+            "ok": (sections[platform].ok if platform in sections else None),
+            "count": (len(sections[platform].items) if platform in sections else 0),
+            "fetched_at": (sections[platform].fetched_at if platform in sections else None),
+        }
+        for platform, label in labels.items()
+    ]
+    return _success(
+        request,
+        {
+            "platforms": platforms,
+            "youtube_configured": bool(request.app.state.settings.youtube_api_key),
+            "refresh_interval": request.app.state.settings.showcase_refresh_interval,
+        },
+    )
+
+
+@router.put("/api/admin/showcase/{platform}", tags=["admin"], dependencies=[Depends(authorize_admin)])
+async def set_showcase(platform: str, payload: ShowcaseConfigRequest, request: Request) -> dict:
+    if platform not in PLATFORM_LABELS:
+        raise APIError(404, "PLATFORM_NOT_FOUND", "平台不存在")
+    await asyncio.to_thread(
+        request.app.state.admin_store.set_showcase_config,
+        platform,
+        enabled=payload.enabled,
+        item_limit=payload.item_limit,
+    )
+    return _success(request, {"saved": True})
+
+
+@router.post("/api/admin/showcase/refresh", tags=["admin"], dependencies=[Depends(authorize_admin)])
+async def refresh_showcase(request: Request) -> dict:
+    await request.app.state.showcase.refresh_all()
+    return _success(request, {"refreshed": True})
 
 
 @router.get("/api/admin/keys", tags=["admin"], dependencies=[Depends(authorize_admin)])

@@ -86,6 +86,50 @@ async def media(token: str, request: Request) -> Response:
     return cast(Response, await request.app.state.media_gateway.proxy(request, target))
 
 
+@router.get("/api/v1/showcase", tags=["showcase"])
+async def showcase(request: Request) -> dict:
+    client_ip = request.client.host if request.client else "unknown"
+    allowed, retry_after = await request.app.state.media_rate_limiter.allow(f"showcase:{client_ip}")
+    if not allowed:
+        raise APIError(
+            429, "RATE_LIMITED", "请求过于频繁，请稍后重试", retryable=True, details={"retry_after": retry_after}
+        )
+    sections = await request.app.state.showcase.snapshot()
+    result = []
+    for section in sections:
+        items = []
+        for item in section.items:
+            items.append(
+                {
+                    "rank": item.rank,
+                    "title": item.title,
+                    "url": item.url,
+                    "cover": await _proxy_cover(request, item.cover_url, item.media_headers),
+                    "avatar": await _proxy_cover(request, item.author_avatar_url, item.media_headers),
+                    "author": item.author_name,
+                }
+            )
+        result.append(
+            {
+                "platform": section.platform,
+                "label": section.label,
+                "ok": section.ok,
+                "fetched_at": section.fetched_at,
+                "items": items,
+            }
+        )
+    return _success(request, {"sections": result})
+
+
+async def _proxy_cover(request: Request, url: str | None, headers: dict) -> str | None:
+    if not url:
+        return None
+    token, _ = await request.app.state.media_tokens.issue(
+        MediaTarget(url=url, filename="cover", headers=headers or {}, proxy=None)
+    )
+    return str(request.url_for("media", token=token))
+
+
 @router.post("/api/v1/jobs", tags=["jobs"], dependencies=[Depends(authorize)], status_code=202)
 async def create_job(payload: JobCreateRequest, request: Request) -> dict:
     if len(payload.input) > request.app.state.settings.max_input_length:
