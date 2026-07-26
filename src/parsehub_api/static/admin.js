@@ -109,6 +109,10 @@ async function loadShowcase() {
         </div>
       </div>`;
     }).join("");
+    const enabled = new Set(data.youtube_regions_enabled || []);
+    $("ytRegions").innerHTML = (data.youtube_regions_available || [])
+      .map((r) => `<button class="chip mini ${enabled.has(r.code) ? "active" : ""}" data-region="${esc(r.code)}" type="button">${esc(r.label)}</button>`)
+      .join("");
   } catch (error) {
     $("showcaseList").innerHTML = `<div class="muted">${esc(error.message)}</div>`;
   }
@@ -286,6 +290,23 @@ $("showcaseList").addEventListener("change", (event) => {
   if (input) {
     const value = Math.max(1, Math.min(50, Number(input.value) || 12));
     setShowcase(input.dataset.limit, { item_limit: value });
+  }
+});
+
+$("ytRegions").addEventListener("click", (event) => {
+  const chip = event.target.closest("[data-region]");
+  if (chip) chip.classList.toggle("active");
+});
+
+$("saveRegionsBtn").addEventListener("click", async () => {
+  const regions = [...document.querySelectorAll("#ytRegions .chip.active")].map((c) => c.dataset.region);
+  try {
+    await api("/api/admin/showcase/youtube-regions", { method: "PUT", body: JSON.stringify({ regions }) });
+    toast("地区已保存，下次刷新生效");
+    await api("/api/admin/showcase/refresh", { method: "POST" });
+    loadShowcase();
+  } catch (error) {
+    toast(error.message);
   }
 });
 

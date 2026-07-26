@@ -1,12 +1,14 @@
 """Showcase service: periodically refreshes each enabled platform's hot list and
 serves it from an in-memory cache. Per-platform failures are isolated and the
-last good result is kept."""
+last good result is kept. YouTube is cached per admin-enabled region so the
+homepage can offer a region picker without extra API calls per request."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 import time
+from collections.abc import Awaitable
 from dataclasses import dataclass, field
 
 from parsehub.utils.helpers import SecretCookie
@@ -14,11 +16,13 @@ from parsehub.utils.helpers import SecretCookie
 from .admin_store import AdminStore
 from .circuit import CircuitBreaker
 from .rankings import PLATFORM_LABELS, PROVIDERS, FetchContext, RankItem
+from .rankings.youtube import DEFAULT_REGIONS, REGIONS
 from .settings import Settings
 
 logger = logging.getLogger("parsehub_api")
 
 FETCH_TIMEOUT = 20
+_YT_REGIONS_KEY = "youtube_regions"
 
 
 @dataclass(slots=True)
@@ -29,6 +33,13 @@ class PlatformSection:
     fetched_at: float | None = None
     ok: bool = False
     error: str | None = None
+
+
+@dataclass(slots=True)
+class ShowcaseSnapshot:
+    sections: list[PlatformSection]
+    youtube_regions: list[dict[str, str]]
+    youtube_selected: str | None
 
 
 class ShowcaseService:
@@ -46,12 +57,24 @@ class ShowcaseService:
         self._lock = asyncio.Lock()
         self._task: asyncio.Task[None] | None = None
 
-    async def _refresh_platform(self, platform: str, item_limit: int) -> None:
+    @staticmethod
+    def _key(platform: str, region: str | None) -> str:
+        return f"youtube:{region}" if platform == "youtube" and region else platform
+
+    def enabled_regions(self) -> list[str]:
+        raw = self.admin_store.get_setting(_YT_REGIONS_KEY, "")
+        picked = [r.strip().upper() for r in raw.split(",") if r.strip()]
+        valid = [r for r in picked if r in REGIONS]
+        return valid or list(DEFAULT_REGIONS)
+
+    async def _refresh_one(self, platform: str, item_limit: int, region: str | None = None) -> None:
         provider = PROVIDERS.get(platform)
         if provider is None:
             return
         label = PLATFORM_LABELS.get(platform, platform)
-        if not await self.circuit.allow(f"showcase:{platform}"):
+        key = self._key(platform, region)
+        circuit_key = f"showcase:{key}"
+        if not await self.circuit.allow(circuit_key):
             return
         try:
             credential = await asyncio.to_thread(self.admin_store.get_credential, platform)
@@ -65,37 +88,56 @@ class ShowcaseService:
                 proxy=credential.proxy,
                 limit=item_limit,
                 youtube_api_key=self.settings.youtube_api_key,
-                youtube_region=self.settings.youtube_region,
+                youtube_region=region or self.settings.youtube_region,
             )
             items = await asyncio.wait_for(provider(ctx), timeout=FETCH_TIMEOUT)
         except Exception as exc:  # noqa: BLE001 - isolate per-platform failures
-            await self.circuit.failure(f"showcase:{platform}")
+            await self.circuit.failure(circuit_key)
             async with self._lock:
-                section = self._sections.get(platform) or PlatformSection(platform, label)
+                section = self._sections.get(key) or PlatformSection(platform, label)
                 section.ok = False
                 section.error = type(exc).__name__
-                self._sections[platform] = section
-            logger.warning("showcase refresh failed platform=%s error=%s", platform, exc)
+                self._sections[key] = section
+            logger.warning("showcase refresh failed key=%s error=%s", key, exc)
             return
-        await self.circuit.success(f"showcase:{platform}")
+        await self.circuit.success(circuit_key)
         async with self._lock:
-            self._sections[platform] = PlatformSection(
+            self._sections[key] = PlatformSection(
                 platform=platform, label=label, items=items, fetched_at=time.time(), ok=True, error=None
             )
 
     async def refresh_all(self) -> None:
         config = await asyncio.to_thread(self.admin_store.get_showcase_config, list(PLATFORM_LABELS))
-        enabled = [(p, c["item_limit"]) for p, c in config.items() if c["enabled"] and p in PROVIDERS]
-        await asyncio.gather(*(self._refresh_platform(p, limit) for p, limit in enabled))
+        tasks: list[Awaitable[None]] = []
+        for platform, cfg in config.items():
+            if not cfg["enabled"] or platform not in PROVIDERS:
+                continue
+            if platform == "youtube":
+                tasks += [self._refresh_one(platform, cfg["item_limit"], r) for r in self.enabled_regions()]
+            else:
+                tasks.append(self._refresh_one(platform, cfg["item_limit"]))
+        await asyncio.gather(*tasks)
 
-    async def snapshot(self) -> list[PlatformSection]:
+    async def snapshot(self, yt_region: str | None = None) -> ShowcaseSnapshot:
         config = await asyncio.to_thread(self.admin_store.get_showcase_config, list(PLATFORM_LABELS))
         ordered = sorted(
             (p for p, c in config.items() if c["enabled"] and p in PROVIDERS),
             key=lambda p: config[p]["position"],
         )
+        regions = self.enabled_regions()
+        want = yt_region.upper() if yt_region else ""
+        selected = want if want in regions else (regions[0] if regions else None)
+        sections: list[PlatformSection] = []
         async with self._lock:
-            return [self._sections[p] for p in ordered if p in self._sections]
+            for platform in ordered:
+                key = self._key(platform, selected) if platform == "youtube" else platform
+                if key in self._sections:
+                    sections.append(self._sections[key])
+        return ShowcaseSnapshot(
+            sections=sections,
+            youtube_regions=[{"code": r, "label": REGIONS.get(r, r)} for r in regions],
+            youtube_selected=selected,
+        )
 
     async def run(self) -> None:
         try:

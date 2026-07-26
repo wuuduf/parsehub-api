@@ -10,7 +10,14 @@ from .cookie_policies import get_cookie_policy, validate_cookie
 from .dependencies import authorize_admin
 from .errors import APIError
 from .rankings import PLATFORM_LABELS
-from .schemas import APIKeyCreateRequest, APIKeyUpdateRequest, CredentialUpdateRequest, ShowcaseConfigRequest
+from .rankings.youtube import REGIONS as YT_REGIONS
+from .schemas import (
+    APIKeyCreateRequest,
+    APIKeyUpdateRequest,
+    CredentialUpdateRequest,
+    ShowcaseConfigRequest,
+    YouTubeRegionsRequest,
+)
 
 router = APIRouter()
 
@@ -45,7 +52,8 @@ async def admin_status(request: Request) -> dict:
 async def get_showcase(request: Request) -> dict:
     labels = PLATFORM_LABELS
     config = await asyncio.to_thread(request.app.state.admin_store.get_showcase_config, list(labels))
-    sections = {s.platform: s for s in await request.app.state.showcase.snapshot()}
+    snap = await request.app.state.showcase.snapshot()
+    sections = {s.platform: s for s in snap.sections}
     platforms = [
         {
             "platform": platform,
@@ -58,14 +66,26 @@ async def get_showcase(request: Request) -> dict:
         }
         for platform, label in labels.items()
     ]
+    enabled_regions = request.app.state.showcase.enabled_regions()
     return _success(
         request,
         {
             "platforms": platforms,
             "youtube_configured": bool(request.app.state.settings.youtube_api_key),
+            "youtube_regions_available": [{"code": c, "label": v} for c, v in YT_REGIONS.items()],
+            "youtube_regions_enabled": enabled_regions,
             "refresh_interval": request.app.state.settings.showcase_refresh_interval,
         },
     )
+
+
+@router.put("/api/admin/showcase/youtube-regions", tags=["admin"], dependencies=[Depends(authorize_admin)])
+async def set_youtube_regions(payload: YouTubeRegionsRequest, request: Request) -> dict:
+    valid = [r.upper() for r in payload.regions if r.upper() in YT_REGIONS]
+    await asyncio.to_thread(
+        request.app.state.admin_store.set_setting, "youtube_regions", ",".join(dict.fromkeys(valid))
+    )
+    return _success(request, {"saved": True, "regions": list(dict.fromkeys(valid))})
 
 
 @router.put("/api/admin/showcase/{platform}", tags=["admin"], dependencies=[Depends(authorize_admin)])

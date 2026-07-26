@@ -239,6 +239,20 @@ class AdminStore:
             )
             self._connection.commit()
 
+    def get_setting(self, key: str, default: str = "") -> str:
+        with self._db_lock:
+            row = self._connection.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self._db_lock:
+            self._connection.execute(
+                """INSERT INTO app_settings(key, value) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
+                (key, value),
+            )
+            self._connection.commit()
+
     def _digest(self, value: str) -> str:
         return hmac.new(self._hmac_secret, value.encode(), hashlib.sha256).hexdigest()
 
@@ -269,6 +283,10 @@ class AdminStore:
                 enabled INTEGER NOT NULL DEFAULT 1,
                 position INTEGER NOT NULL DEFAULT 0,
                 item_limit INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
             );
             """
             )

@@ -35,3 +35,7 @@ class CredentialUpdateRequest(BaseModel):
 class ShowcaseConfigRequest(BaseModel):
     enabled: bool | None = None
     item_limit: int | None = Field(default=None, ge=1, le=50)
+
+
+class YouTubeRegionsRequest(BaseModel):
+    regions: list[str] = Field(default_factory=list, max_length=20)

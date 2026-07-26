@@ -87,16 +87,16 @@ async def media(token: str, request: Request) -> Response:
 
 
 @router.get("/api/v1/showcase", tags=["showcase"])
-async def showcase(request: Request) -> dict:
+async def showcase(request: Request, yt_region: str | None = None) -> dict:
     client_ip = request.client.host if request.client else "unknown"
     allowed, retry_after = await request.app.state.media_rate_limiter.allow(f"showcase:{client_ip}")
     if not allowed:
         raise APIError(
             429, "RATE_LIMITED", "请求过于频繁，请稍后重试", retryable=True, details={"retry_after": retry_after}
         )
-    sections = await request.app.state.showcase.snapshot()
+    snap = await request.app.state.showcase.snapshot(yt_region)
     result = []
-    for section in sections:
+    for section in snap.sections:
         items = []
         for item in section.items:
             items.append(
@@ -118,7 +118,14 @@ async def showcase(request: Request) -> dict:
                 "items": items,
             }
         )
-    return _success(request, {"sections": result})
+    return _success(
+        request,
+        {
+            "sections": result,
+            "youtube_regions": snap.youtube_regions,
+            "youtube_selected": snap.youtube_selected,
+        },
+    )
 
 
 async def _proxy_cover(request: Request, url: str | None, headers: dict) -> str | None:

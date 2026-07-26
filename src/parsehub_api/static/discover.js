@@ -31,6 +31,8 @@ tryLiquidGlass({
 
 let sections = [];
 let active = "all";
+let ytRegions = [];
+let ytSelected = null;
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => (
@@ -98,13 +100,16 @@ function render() {
     return;
   }
   board.innerHTML = visible.map((section) => {
+    const regionPicker = section.platform === "youtube" && ytRegions.length > 1
+      ? `<select class="region-select" data-yt-region aria-label="选择地区">${ytRegions.map((r) => `<option value="${esc(r.code)}" ${r.code === ytSelected ? "selected" : ""}>${esc(r.label)}</option>`).join("")}</select>`
+      : "";
     if (!section.items.length) {
       const note = section.ok ? "暂无内容" : "抓取失败，稍后重试";
-      return `<div class="board-section"><div class="board-head"><h3>${esc(section.label)}</h3><span class="${section.ok ? "count" : "stale"}">${note}</span></div></div>`;
+      return `<div class="board-section"><div class="board-head"><h3>${esc(section.label)}</h3><span class="${section.ok ? "count" : "stale"}">${note}</span>${regionPicker}</div></div>`;
     }
     const grid = section.items.map((it) => card({ ...it, platform: section.platform }, section.label)).join("");
     return `<div class="board-section">
-      <div class="board-head"><h3>${esc(section.label)}</h3><span class="count">${section.items.length} 条</span></div>
+      <div class="board-head"><h3>${esc(section.label)}</h3><span class="count">${section.items.length} 条</span>${regionPicker}</div>
       <div class="rank-grid">${grid}</div>
     </div>`;
   }).join("");
@@ -140,12 +145,20 @@ $("board").addEventListener("error", (event) => {
   }
 }, true);
 
-async function load() {
+$("board").addEventListener("change", (event) => {
+  const select = event.target.closest("[data-yt-region]");
+  if (select) load(select.value);
+});
+
+async function load(region) {
   try {
-    const response = await fetch("/api/v1/showcase");
+    const url = region ? `/api/v1/showcase?yt_region=${encodeURIComponent(region)}` : "/api/v1/showcase";
+    const response = await fetch(url);
     const payload = await response.json();
     if (!payload.ok) throw new Error(payload.error?.message || "加载失败");
     sections = payload.data.sections || [];
+    ytRegions = payload.data.youtube_regions || [];
+    ytSelected = payload.data.youtube_selected || null;
     renderFilters();
     render();
   } catch (error) {

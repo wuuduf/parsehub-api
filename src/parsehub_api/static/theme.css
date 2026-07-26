@@ -710,3 +710,6 @@ label.lbl { display: block; margin: 13px 0 6px; font-size: 13px; color: var(--mu
 .rank-author span { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .board-empty { padding: 26px; text-align: center; color: var(--muted); }
+
+.board-head .region-select { margin-left: auto; padding: 5px 10px; font-size: 12.5px; border-radius: 9px; max-width: none; }
+.chip.mini { padding: 5px 12px; font-size: 12.5px; }

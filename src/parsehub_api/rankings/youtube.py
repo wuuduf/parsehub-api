@@ -14,6 +14,23 @@ from .base import FetchContext, RankItem, fetch_json
 
 API_URL = "https://www.googleapis.com/youtube/v3/videos"
 
+# Selectable regions offered in the admin panel (ISO 3166-1 alpha-2 -> label).
+REGIONS: dict[str, str] = {
+    "US": "美国",
+    "HK": "香港",
+    "TW": "台湾",
+    "JP": "日本",
+    "KR": "韩国",
+    "GB": "英国",
+    "SG": "新加坡",
+    "CA": "加拿大",
+    "AU": "澳大利亚",
+    "DE": "德国",
+    "FR": "法国",
+    "IN": "印度",
+}
+DEFAULT_REGIONS = ("US", "HK", "JP", "GB")
+
 
 class YouTubeNotConfigured(RuntimeError):
     pass
