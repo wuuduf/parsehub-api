@@ -1,5 +1,7 @@
-/* Animated aurora background rendered on <canvas> so LiquidGlass can
- * sample live frames through its fast drawImage path. */
+/* Calm, dark ambient background rendered on <canvas> so LiquidGlass can sample
+ * live frames. Deliberately low-contrast so hero text stays legible: a deep
+ * near-black base, a few soft slow-drifting color glows at low opacity, a fine
+ * drifting starfield, and an edge vignette. */
 
 const TAU = Math.PI * 2;
 
@@ -10,17 +12,31 @@ export function startAurora(canvas, palette) {
   let height = 0;
   let raf = 0;
 
-  const blobs = palette.map((color, index) => ({
+  // A handful of soft glows. Low opacity + "screen" blend keeps them from
+  // blowing out to white the way additive "lighter" did.
+  const blobs = palette.slice(0, 4).map((color, index) => ({
     color,
-    // Deterministic but varied orbits per blob.
-    baseX: 0.15 + 0.7 * ((index * 0.37) % 1),
-    baseY: 0.12 + 0.72 * ((index * 0.61 + 0.23) % 1),
-    ampX: 0.16 + 0.1 * ((index * 0.83) % 1),
-    ampY: 0.13 + 0.11 * ((index * 0.47 + 0.5) % 1),
-    speed: 0.00006 + 0.00004 * ((index * 0.73 + 0.31) % 1),
-    phase: index * 1.7,
-    radius: 0.34 + 0.16 * ((index * 0.59 + 0.11) % 1),
+    baseX: 0.2 + 0.62 * ((index * 0.41 + 0.1) % 1),
+    baseY: 0.15 + 0.7 * ((index * 0.67 + 0.2) % 1),
+    ampX: 0.1 + 0.06 * ((index * 0.83) % 1),
+    ampY: 0.08 + 0.06 * ((index * 0.47 + 0.3) % 1),
+    speed: 0.00003 + 0.00002 * ((index * 0.73 + 0.31) % 1),
+    phase: index * 1.9,
+    radius: 0.42 + 0.12 * ((index * 0.59) % 1),
   }));
+
+  let stars = [];
+  function seedStars() {
+    const count = Math.round(Math.min(90, (width * height) / 26000));
+    stars = Array.from({ length: count }, () => ({
+      x: Math.random(),
+      y: Math.random(),
+      r: 0.4 + Math.random() * 1.1,
+      base: 0.12 + Math.random() * 0.33,
+      tw: 0.4 + Math.random() * 1.6,
+      phase: Math.random() * TAU,
+    }));
+  }
 
   function resize() {
     const dpr = Math.min(devicePixelRatio || 1, 1.6);
@@ -28,32 +44,61 @@ export function startAurora(canvas, palette) {
     height = Math.round(innerHeight * dpr);
     canvas.width = width;
     canvas.height = height;
+    seedStars();
   }
 
   function frame(time) {
+    // Deep, dark base — this is what sits behind the text.
     ctx.globalCompositeOperation = "source-over";
-    const base = ctx.createLinearGradient(0, 0, width * 0.4, height);
-    base.addColorStop(0, "#0a0e24");
-    base.addColorStop(0.55, "#070a1c");
-    base.addColorStop(1, "#04050f");
+    const base = ctx.createLinearGradient(0, 0, width * 0.5, height);
+    base.addColorStop(0, "#080a16");
+    base.addColorStop(0.5, "#05060f");
+    base.addColorStop(1, "#03040a");
     ctx.fillStyle = base;
     ctx.fillRect(0, 0, width, height);
 
-    ctx.globalCompositeOperation = "lighter";
+    // Soft color glows — subtle, non-additive.
+    ctx.globalCompositeOperation = "screen";
     const scale = Math.max(width, height);
     for (const blob of blobs) {
       const t = time * blob.speed + blob.phase;
       const x = (blob.baseX + Math.cos(t) * blob.ampX) * width;
-      const y = (blob.baseY + Math.sin(t * 1.3) * blob.ampY) * height;
-      const r = blob.radius * scale * (0.92 + 0.08 * Math.sin(t * 0.7));
+      const y = (blob.baseY + Math.sin(t * 1.2) * blob.ampY) * height;
+      const r = blob.radius * scale * (0.95 + 0.05 * Math.sin(t * 0.6));
       const gradient = ctx.createRadialGradient(x, y, 0, x, y, r);
       gradient.addColorStop(0, blob.color);
       gradient.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.globalAlpha = 0.16;
       ctx.fillStyle = gradient;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, TAU);
       ctx.fill();
     }
+    ctx.globalAlpha = 1;
+
+    // Fine drifting starfield for texture.
+    ctx.globalCompositeOperation = "screen";
+    for (const star of stars) {
+      const twinkle = star.base * (0.55 + 0.45 * Math.sin(time * 0.001 * star.tw + star.phase));
+      const drift = ((star.y + time * 0.000004) % 1) * height;
+      ctx.globalAlpha = twinkle;
+      ctx.fillStyle = "#cdd6ff";
+      ctx.beginPath();
+      ctx.arc(star.x * width, drift, star.r * (devicePixelRatio || 1) * 0.9, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Edge vignette to focus the eye and lift text contrast.
+    ctx.globalCompositeOperation = "source-over";
+    const vignette = ctx.createRadialGradient(
+      width * 0.5, height * 0.42, Math.min(width, height) * 0.2,
+      width * 0.5, height * 0.5, Math.max(width, height) * 0.75,
+    );
+    vignette.addColorStop(0, "rgba(0,0,0,0)");
+    vignette.addColorStop(1, "rgba(2,3,8,0.72)");
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, width, height);
 
     if (!reduced) raf = requestAnimationFrame(frame);
   }
