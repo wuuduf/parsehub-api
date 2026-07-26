@@ -1,5 +1,8 @@
 import { startAurora } from "/static/aurora.js";
 import { tryLiquidGlass } from "/static/glass.js";
+import { initTheme } from "/static/theme.js";
+
+initTheme();
 
 const $ = (id) => document.getElementById(id);
 const resultBody = $("resultBody");
