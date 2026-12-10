@@ -10,11 +10,13 @@ CSP（禁止内联脚本与第三方源）交付。`web.py` / `admin.py` 只负�
 |------|------|
 | `index.html` / `app.js` | 用户解析页：API Key、解析、媒体网格、画质切换、下载/打包 |
 | `admin.html` / `admin.js` | 管理台：API Key 管理、平台 Cookie/代理配置 |
-| `theme.css` | 共享液态玻璃设计系统（含无 WebGL 时的 CSS 毛玻璃降级样式） |
+| `theme.css` / `theme.js` | 共享流体背景、操作动效与主题切换 |
+| `feedback.js` | 页面提示、弹窗内反馈和剪贴板结果 |
 | `aurora.js` | Canvas 实时渲染的极光背景（供 LiquidGlass 采样折射） |
 | `glass.js` | WebGL LiquidGlass 的渐进增强引导；不满足条件时静默回退到 CSS |
 | `liquidglass.js` | 见下方「第三方依赖」 |
 
+默认背景使用 CSS。URL 带 `?glass=1` 时可启用桌面 WebGL 折射。
 降级条件（`glass.js`）：移动端（<760px）、`prefers-reduced-motion`、无 WebGL、
 初始化超时（10s），或 URL 带 `?noglass=1`。任何一种都回退到 `theme.css` 的 CSS 毛玻璃，
 功能完全一致。

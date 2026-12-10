@@ -1,5 +1,4 @@
-import { startAurora } from "/static/aurora.js";
-import { tryLiquidGlass } from "/static/glass.js";
+import { toast, copyTextToClipboard } from "/static/feedback.js";
 import { initTheme } from "/static/theme.js";
 
 initTheme();
@@ -10,25 +9,6 @@ const secretDialog = $("secretDialog");
 
 let adminToken = sessionStorage.getItem("parsehub_admin") || "";
 let platformRows = [];
-let toastTimer = 0;
-
-/* ---------- background + liquid glass ---------- */
-
-startAurora($("aurora"), [
-  "rgba(52, 211, 153, 0.34)",
-  "rgba(34, 211, 238, 0.32)",
-  "rgba(84, 58, 255, 0.45)",
-  "rgba(59, 130, 246, 0.34)",
-]);
-
-tryLiquidGlass({
-  root: $("root"),
-  elements: [$("glassHeader"), $("login")],
-  configs: {
-    glassHeader: { cornerRadius: 37, zRadius: 26, blurAmount: 0.32, refraction: 0.55, brightness: -0.07, shadowOpacity: 0.25 },
-    login: { cornerRadius: 28, zRadius: 32, blurAmount: 0.45, refraction: 0.6, brightness: -0.05, shadowOpacity: 0.3 },
-  },
-});
 
 /* ---------- helpers ---------- */
 
@@ -40,14 +20,6 @@ function esc(value) {
 
 function fmt(timestamp) {
   return timestamp ? new Date(timestamp * 1000).toLocaleString() : "从未";
-}
-
-function toast(message) {
-  const node = $("toast");
-  node.textContent = message;
-  node.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => node.classList.remove("show"), 2400);
 }
 
 async function api(path, options = {}) {
@@ -70,13 +42,9 @@ async function api(path, options = {}) {
 
 async function login() {
   adminToken = $("token").value;
-  try {
-    await api("/api/admin/status");
-    sessionStorage.setItem("parsehub_admin", adminToken);
-    showApp();
-  } catch (error) {
-    toast(error.message);
-  }
+  await api("/api/admin/status");
+  sessionStorage.setItem("parsehub_admin", adminToken);
+  await showApp();
 }
 
 function logout() {
@@ -111,7 +79,7 @@ async function loadShowcase() {
     }).join("");
     const enabled = new Set(data.youtube_regions_enabled || []);
     $("ytRegions").innerHTML = (data.youtube_regions_available || [])
-      .map((r) => `<button class="chip mini ${enabled.has(r.code) ? "active" : ""}" data-region="${esc(r.code)}" type="button">${esc(r.label)}</button>`)
+      .map((r) => `<button class="chip mini ${enabled.has(r.code) ? "active" : ""}" aria-pressed="${enabled.has(r.code)}" data-region="${esc(r.code)}" type="button">${esc(r.label)}</button>`)
       .join("");
   } catch (error) {
     $("showcaseList").innerHTML = `<div class="muted">${esc(error.message)}</div>`;
@@ -148,16 +116,12 @@ async function createKey() {
   const name = $("keyName").value.trim();
   const quota = Number($("keyQuota").value) || null;
   if (!name) { toast("请输入名称"); return; }
-  try {
-    const created = await api("/api/admin/keys", { method: "POST", body: JSON.stringify({ name, daily_quota: quota }) });
-    $("newSecret").textContent = created.api_key;
-    secretDialog.showModal();
-    $("keyName").value = "";
-    $("keyQuota").value = "";
-    await Promise.all([loadKeys(), loadStatus()]);
-  } catch (error) {
-    toast(error.message);
-  }
+  const created = await api("/api/admin/keys", { method: "POST", body: JSON.stringify({ name, daily_quota: quota }) });
+  $("newSecret").textContent = created.api_key;
+  secretDialog.showModal();
+  $("keyName").value = "";
+  $("keyQuota").value = "";
+  await Promise.all([loadKeys(), loadStatus()]);
 }
 
 async function toggleKey(id, enabled) {
@@ -225,14 +189,10 @@ async function saveCredential() {
   const platform = $("platformId").value;
   const cookie = $("cookie").disabled ? null : ($("cookie").value || null);
   const proxy = $("removeProxy").checked ? null : ($("proxy").value.trim() || undefined);
-  try {
-    const result = await api(`/api/admin/credentials/${platform}`, { method: "PUT", body: JSON.stringify({ cookie, proxy }) });
-    credentialDialog.close();
-    toast(result.warnings.length ? `已保存；${result.warnings.join("；")}` : "已保存");
-    loadPlatforms();
-  } catch (error) {
-    toast(error.message);
-  }
+  const result = await api(`/api/admin/credentials/${platform}`, { method: "PUT", body: JSON.stringify({ cookie, proxy }) });
+  credentialDialog.close();
+  toast(result.warnings.length ? `已保存；${result.warnings.join("；")}` : "已保存");
+  await loadPlatforms();
 }
 
 async function clearCredential() {
@@ -240,26 +200,46 @@ async function clearCredential() {
   if (!confirm("清除这个平台的 Cookie 和代理？")) return;
   await api(`/api/admin/credentials/${platform}`, { method: "DELETE" });
   credentialDialog.close();
-  loadPlatforms();
+  toast("平台配置已清除");
+  await loadPlatforms();
 }
 
 function copySecret() {
-  navigator.clipboard.writeText($("newSecret").textContent);
-  toast("已复制");
+  return copyTextToClipboard($("newSecret").textContent, "密钥已复制");
 }
 
 /* ---------- events ---------- */
 
-$("loginBtn").addEventListener("click", login);
+function bindAction(id, pendingLabel, action) {
+  const button = $(id);
+  const label = button.textContent;
+  button.addEventListener("click", async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    button.textContent = pendingLabel;
+    try {
+      await action();
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      button.textContent = label;
+      button.removeAttribute("aria-busy");
+      button.disabled = false;
+    }
+  });
+}
+
+bindAction("loginBtn", "验证中", login);
 $("logoutBtn").addEventListener("click", logout);
-$("createKeyBtn").addEventListener("click", createKey);
-$("saveCredentialBtn").addEventListener("click", saveCredential);
-$("clearCredentialBtn").addEventListener("click", clearCredential);
+bindAction("createKeyBtn", "生成中", createKey);
+bindAction("saveCredentialBtn", "保存中", saveCredential);
+bindAction("clearCredentialBtn", "清除中", clearCredential);
 $("closeCredentialBtn").addEventListener("click", () => credentialDialog.close());
 $("copySecretBtn").addEventListener("click", copySecret);
 $("closeSecretBtn").addEventListener("click", () => secretDialog.close());
 
-$("token").addEventListener("keydown", (event) => { if (event.key === "Enter") login(); });
+$("token").addEventListener("keydown", (event) => { if (event.key === "Enter") $("loginBtn").click(); });
 
 $("keys").addEventListener("click", (event) => {
   const toggle = event.target.closest("[data-toggle]");
@@ -297,35 +277,21 @@ $("showcaseList").addEventListener("change", (event) => {
 
 $("ytRegions").addEventListener("click", (event) => {
   const chip = event.target.closest("[data-region]");
-  if (chip) chip.classList.toggle("active");
+  if (chip) chip.setAttribute("aria-pressed", String(chip.classList.toggle("active")));
 });
 
-$("saveRegionsBtn").addEventListener("click", async () => {
+bindAction("saveRegionsBtn", "保存中", async () => {
   const regions = [...document.querySelectorAll("#ytRegions .chip.active")].map((c) => c.dataset.region);
-  try {
-    await api("/api/admin/showcase/youtube-regions", { method: "PUT", body: JSON.stringify({ regions }) });
-    toast("地区已保存，下次刷新生效");
-    await api("/api/admin/showcase/refresh", { method: "POST" });
-    loadShowcase();
-  } catch (error) {
-    toast(error.message);
-  }
+  await api("/api/admin/showcase/youtube-regions", { method: "PUT", body: JSON.stringify({ regions }) });
+  toast("地区已保存，下次刷新生效");
+  await api("/api/admin/showcase/refresh", { method: "POST" });
+  await loadShowcase();
 });
 
-$("refreshShowcaseBtn").addEventListener("click", async () => {
-  const btn = $("refreshShowcaseBtn");
-  btn.disabled = true;
-  btn.textContent = "刷新中…";
-  try {
-    const result = await api("/api/admin/showcase/refresh", { method: "POST" });
-    toast(result.refreshed ? "已刷新" : "榜单正在刷新");
-    loadShowcase();
-  } catch (error) {
-    toast(error.message);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = "立即刷新榜单";
-  }
+bindAction("refreshShowcaseBtn", "刷新中", async () => {
+  const result = await api("/api/admin/showcase/refresh", { method: "POST" });
+  toast(result.refreshed ? "已刷新" : "榜单正在刷新");
+  await loadShowcase();
 });
 
 /* ---------- boot ---------- */

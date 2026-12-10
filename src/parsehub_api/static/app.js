@@ -1,5 +1,4 @@
-import { startAurora } from "/static/aurora.js";
-import { tryLiquidGlass } from "/static/glass.js";
+import { toast, copyTextToClipboard } from "/static/feedback.js";
 import { initTheme } from "/static/theme.js";
 
 initTheme();
@@ -10,27 +9,6 @@ const keyDialog = $("keyDialog");
 
 let sourceInput = "";
 let resultData = null;
-let glassInstance = null;
-let toastTimer = 0;
-
-/* ---------- background + liquid glass ---------- */
-
-startAurora($("aurora"), [
-  "rgba(84, 58, 255, 0.55)",
-  "rgba(34, 211, 238, 0.34)",
-  "rgba(244, 114, 182, 0.30)",
-  "rgba(59, 130, 246, 0.38)",
-  "rgba(147, 92, 255, 0.30)",
-]);
-
-tryLiquidGlass({
-  root: $("root"),
-  elements: [$("glassHeader"), $("glassComposer")],
-  configs: {
-    glassHeader: { cornerRadius: 37, zRadius: 26, blurAmount: 0.32, refraction: 0.55, brightness: -0.07, shadowOpacity: 0.25 },
-    glassComposer: { cornerRadius: 28, zRadius: 32, blurAmount: 0.42, refraction: 0.62, saturation: 0.15, brightness: -0.05, shadowOpacity: 0.3 },
-  },
-}).then((instance) => { glassInstance = instance; });
 
 /* ---------- helpers ---------- */
 
@@ -43,14 +21,6 @@ function esc(value) {
 function safeUrl(value) {
   if (!/^https?:\/\//.test(value || "")) return "";
   return String(value).replace(/["']/g, (c) => (c === '"' ? "%22" : "%27"));
-}
-
-function toast(message) {
-  const node = $("toast");
-  node.textContent = message;
-  node.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => node.classList.remove("show"), 2600);
 }
 
 function size(bytes) {
@@ -119,12 +89,15 @@ async function request(path, options = {}) {
 /* ---------- parse & render ---------- */
 
 async function parseLink() {
-  const text = $("input").value.trim();
-  if (!text) { toast("请粘贴链接或分享文案"); return; }
   const button = $("parseBtn");
+  if (button.disabled) return;
+  const text = $("input").value.trim();
+  if (!text) { $("input").focus(); toast("请粘贴链接或分享文案"); return; }
   button.disabled = true;
-  button.innerHTML = '<span class="loader"></span>解析中';
+  button.setAttribute("aria-busy", "true");
+  button.textContent = "解析中";
   $("result").hidden = false;
+  resultBody.setAttribute("aria-busy", "true");
   resultBody.innerHTML = '<div class="skeleton"></div><div style="height:14px"></div><div class="skeleton" style="height:220px"></div>';
   try {
     resultData = await request("/api/v1/resolve", {
@@ -134,12 +107,13 @@ async function parseLink() {
     sourceInput = text;
     renderResult(resultData);
   } catch (error) {
-    resultBody.innerHTML = `<div class="error-box">${esc(error.message)}</div>`;
+    resultBody.innerHTML = `<div class="error-box" role="alert">${esc(error.message)}</div>`;
   } finally {
     button.disabled = false;
-    button.innerHTML = "<span>开始解析</span>";
+    button.removeAttribute("aria-busy");
+    resultBody.removeAttribute("aria-busy");
+    button.textContent = "开始解析";
   }
-  glassInstance?.markChanged?.();
 }
 
 function mediaCard(media, index) {
@@ -207,7 +181,8 @@ function renderResult(data) {
   }
   resultBody.innerHTML = html;
   updateSelected();
-  $("result").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  $("result").scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth", block: "nearest" });
 }
 
 /* ---------- selection & downloads ---------- */
@@ -270,9 +245,10 @@ async function downloadSelected() {
 let zipTracking;
 const jobStorage = "parsehub_zip_job";
 
-function jobStatus(message, action) {
+function jobStatus(message, action, pending = false) {
   $("jobPanel").hidden = false;
-  $("jobMessage").textContent = message;
+  $("jobPanel").toggleAttribute("data-pending", pending);
+  if ($("jobMessage").textContent !== message) $("jobMessage").textContent = message;
   $("resumeJob").hidden = !action;
   if (action) $("resumeJob").textContent = action;
 }
@@ -325,7 +301,7 @@ async function pollZip(id, signal) {
       sessionStorage.removeItem(jobStorage);
       throw new Error(state.error || "打包任务已结束，请重新创建。");
     }
-    jobStatus(state.status === "queued" ? "等待打包…" : `打包中 ${state.completed_files}/${state.total_files}`, null);
+    jobStatus(state.status === "queued" ? "等待打包…" : `打包中 ${state.completed_files}/${state.total_files}`, null, true);
     await waitForZip(delay, signal);
     delay = Math.min(10000, Math.round(delay * 1.5));
   }
@@ -337,7 +313,7 @@ async function trackZip(button, id, input) {
   const { signal } = controller;
   zipTracking = controller;
   button.disabled = true;
-  jobStatus(id ? "正在查询打包任务…" : "正在创建打包任务…", null);
+  jobStatus(id ? "正在查询打包任务…" : "正在创建打包任务…", null, true);
   try {
     if (!id) {
       const job = await request("/api/v1/jobs", { method: "POST", body: JSON.stringify({ input }), signal });
@@ -367,8 +343,7 @@ $("resumeJob").addEventListener("click", () => {
 if (sessionStorage.getItem(jobStorage)) jobStatus("有一个等待下载的打包任务。", "继续下载");
 
 function copyText() {
-  navigator.clipboard.writeText(resultData?.post?.content || resultData?.post?.title || "");
-  toast("文字已复制");
+  return copyTextToClipboard(resultData?.post?.content || resultData?.post?.title || "", "文字已复制");
 }
 
 /* ---------- events ---------- */

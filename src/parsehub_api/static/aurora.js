@@ -151,9 +151,15 @@ export function startAurora(canvas, palette) {
   }
 
   resize();
-  addEventListener("resize", () => { resize(); if (reduced) frame(4000); });
+  const onResize = () => { resize(); if (reduced) frame(4000); };
+  addEventListener("resize", onResize);
   // Repaint immediately on theme toggle (essential under reduced-motion).
-  document.addEventListener("parsehub:themechange", () => { if (reduced) frame(4000); });
+  const onTheme = () => { if (reduced) frame(4000); };
+  document.addEventListener("parsehub:themechange", onTheme);
   frame(4000);
-  return () => cancelAnimationFrame(raf);
+  return () => {
+    cancelAnimationFrame(raf);
+    removeEventListener("resize", onResize);
+    document.removeEventListener("parsehub:themechange", onTheme);
+  };
 }

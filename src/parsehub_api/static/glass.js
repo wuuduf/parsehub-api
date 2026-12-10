@@ -1,49 +1,52 @@
-/* Progressive-enhancement bootstrap for the WebGL LiquidGlass effect.
- * Falls back silently to the CSS glass styling in theme.css whenever
- * WebGL is unavailable, the viewport is small, or init takes too long. */
+// The optional desktop refraction samples a live canvas. CSS handles the default surface.
+export async function enableGlass() {
+  const eligible = matchMedia("(min-width: 760px) and (prefers-reduced-motion: no-preference)");
+  if (!eligible.matches) return;
 
-export async function tryLiquidGlass({ root, elements, configs = {} }) {
-  const panels = Array.from(elements);
-  if (!panels.length) return null;
-  if (new URLSearchParams(location.search).get("noglass") === "1") return null;
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
-  if (innerWidth < 760) return null;
-
+  const root = document.getElementById("root");
+  const panels = [...root.querySelectorAll(":scope > .glass-panel")];
   const probe = document.createElement("canvas");
-  if (!probe.getContext("webgl2") && !probe.getContext("webgl")) return null;
+  const gl = probe.getContext("webgl2") || probe.getContext("webgl");
+  if (!gl) return;
+  gl.getExtension("WEBGL_lose_context")?.loseContext();
 
+  const [{ LiquidGlass }, { startAurora }] = await Promise.all([
+    import("/static/liquidglass.js"), import("/static/aurora.js"),
+  ]);
+  if (!eligible.matches) return;
+  const canvas = document.createElement("canvas");
+  canvas.id = "aurora";
+  canvas.setAttribute("aria-hidden", "true");
+  root.prepend(canvas);
+  const stopAurora = startAurora(canvas, ["#6351c0", "#257f98", "#ab689c", "#475999"]);
   for (const panel of panels) {
-    const config = configs[panel.id];
-    if (config) panel.dataset.config = JSON.stringify(config);
-  }
-
-  // In a hidden tab requestAnimationFrame never fires, so the render
-  // loop cannot produce a first frame. Wait for visibility before
-  // swapping the CSS glass out for the WebGL surface.
-  if (document.visibilityState === "hidden") {
-    await new Promise((resolve) => {
-      document.addEventListener("visibilitychange", function onChange() {
-        if (document.visibilityState === "visible") {
-          document.removeEventListener("visibilitychange", onChange);
-          resolve();
-        }
-      });
+    const header = panel.id === "glassHeader";
+    panel.dataset.config = JSON.stringify({
+      cornerRadius: header ? 37 : 28, zRadius: header ? 26 : 32, blurAmount: header ? 0.32 : 0.42,
+      refraction: 0.6, brightness: -0.05, shadowOpacity: 0.25,
     });
   }
-
+  let instance;
+  let stopped = false;
+  function stop() {
+    stopped = true;
+    clearTimeout(timeout);
+    eligible.removeEventListener("change", stop);
+    stopAurora();
+    instance?.destroy();
+    canvas.remove();
+    panels.forEach(panel => panel.classList.remove("lg-active"));
+  }
+  const timeout = setTimeout(stop, 10000);
+  eligible.addEventListener("change", stop);
   try {
-    const { LiquidGlass } = await import("/static/liquidglass.js");
-    const instance = await Promise.race([
-      LiquidGlass.init({ root, glassElements: panels }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("liquidglass init timeout")), 10000)),
-    ]);
-    // Let the render loop draw a couple of frames before swapping the
-    // CSS glass out, so panels never flash transparent.
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    for (const panel of panels) panel.classList.add("lg-active");
-    return instance;
+    instance = await LiquidGlass.init({ root, glassElements: panels });
+    if (stopped) { instance.destroy(); return; }
+    clearTimeout(timeout);
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (!stopped) panels.forEach(panel => panel.classList.add("lg-active"));
   } catch (error) {
-    console.warn("LiquidGlass unavailable, using CSS glass fallback:", error);
-    return null;
+    stop();
+    console.warn("LiquidGlass unavailable:", error);
   }
 }

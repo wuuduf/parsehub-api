@@ -21,12 +21,48 @@ async function checkBrowser(browser) {
     assert.deepEqual(await page.evaluate(() => window.policyErrors), [], route);
   }
 
+  const sections = [{ platform: "bilibili", label: "哔哩哔哩" }, { platform: "weibo", label: "微博" }]
+    .map(section => ({ ...section, ok: true, items: [{ title: "平台热榜", rank: 1, url: base }] }));
+  await page.route("**/api/v1/showcase", route => route.fulfill({ json: { ok: true, data: { sections } } }));
+  await page.goto(base + "/");
+  const chip = page.getByRole("button", { name: "微博", exact: true });
+  await chip.focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await chip.getAttribute("aria-pressed"), "true");
+  assert.ok(await chip.evaluate(element => element === document.activeElement));
+  assert.equal(await page.locator(".board-section:visible h3").textContent(), "微博");
+  await page.getByRole("button", { name: "全部", exact: true }).click();
+  assert.equal(await page.locator(".board-section:visible").count(), 2);
+  await page.screenshot({ path: path.join(output, "discover.png") });
+  assert.equal(await page.evaluate(() => performance.getEntriesByType("resource")
+    .filter(r => /\/(aurora|liquidglass|glass)\.js$/.test(r.name)).length), 0);
+
   await page.goto(base + "/parse");
+  await page.locator("#saveKeyBtn").click();
+  assert.match(await page.locator("#keyDialog .dialog-status").innerText(), /输入 API Key/);
   await page.locator("#apiKey").fill("fixture-a");
   await page.locator("#saveKeyBtn").click();
   await page.locator("#input").fill("https://www.xiaohongshu.com/explore/browser-fixture");
+  await page.emulateMedia({ colorScheme: "light" });
+  if (await page.locator("html").getAttribute("data-theme") !== "light") await page.locator("#themeBtn").click();
+  await page.locator("#toast.show").waitFor({ state: "hidden" });
+  await page.screenshot({ path: path.join(output, "parse-light.png") });
+  await page.locator("#themeBtn").click();
+  await page.screenshot({ path: path.join(output, "parse-dark.png") });
+  let releaseParse;
+  const held = new Promise(resolve => { releaseParse = resolve; });
+  let requests = 0;
+  await page.route("**/api/v1/resolve", async route => {
+    requests += 1;
+    await held;
+    await route.continue();
+  });
   await page.locator("#parseBtn").click();
+  await page.locator("#parseBtn[aria-busy=true]:disabled").waitFor();
+  await page.locator("#input").press("Control+Enter");
+  releaseParse();
   await page.locator(".media-check").waitFor();
+  assert.equal(requests, 1);
   await page.locator("[data-action=toggle-all]").click();
   assert.equal(await page.locator("#selectedCount").innerText(), "0");
   await page.locator(".media-check").check();
@@ -88,6 +124,7 @@ async function checkBrowser(browser) {
   assert.equal(await page.evaluate(() => sessionStorage.getItem("parsehub_zip_job")), null);
 
   await page.goto(base + "/admin");
+  await page.screenshot({ path: path.join(output, "admin-login.png") });
   await page.locator("#token").fill(process.env.BROWSER_ADMIN_TOKEN);
   await page.locator("#loginBtn").click();
   const card = page.locator(".platform-card").filter({ hasText: "小红书" });
@@ -96,6 +133,12 @@ async function checkBrowser(browser) {
   proxy.username = "browser-user";
   proxy.password = randomBytes(12).toString("hex");
   await page.locator("#proxy").fill(proxy.href);
+  await page.route("**/api/admin/credentials/*", route => route.fulfill({
+    status: 503, json: { ok: false, error: { message: "稍后重试" } },
+  }), { times: 1 });
+  await page.locator("#saveCredentialBtn").click();
+  await page.locator("#credentialDialog").getByText("稍后重试", { exact: true }).waitFor();
+  assert.ok(await page.locator("#saveCredentialBtn").isEnabled());
   await page.locator("#saveCredentialBtn").click();
   await card.getByText(/proxy\.example:8888/).waitFor();
   await card.getByRole("button").click();
@@ -112,14 +155,21 @@ async function checkBrowser(browser) {
   await page.locator("#saveCredentialBtn").click();
   await card.getByText(/默认出口/).waitFor();
 
-  const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const mobile = await browser.newPage({
+    viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: "reduce",
+  });
   await mobile.goto(base + "/parse");
   await mobile.locator("#apiKey").fill("fixture-b");
   await mobile.locator("#saveKeyBtn").click();
   await mobile.locator("#input").fill("手机分享");
+  await mobile.locator("#toast.show").waitFor({ state: "hidden" });
+  await mobile.screenshot({ path: path.join(output, "mobile-parse.png") });
   await mobile.locator("#parseBtn").click();
   await mobile.locator("[data-action=download-zip]").waitFor();
   assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.equal(await mobile.locator(".ambient").evaluate(el => getComputedStyle(el, "::before").animationName), "none");
+  await mobile.emulateMedia({ reducedMotion: "no-preference" });
+  assert.notEqual(await mobile.locator(".ambient").evaluate(el => getComputedStyle(el, "::before").animationName), "none");
   await mobile.locator("#toast.show").waitFor({ state: "hidden" });
   assert.ok(await mobile.locator(".top-actions").evaluate(actions =>
     actions.getBoundingClientRect().right <= actions.closest("header").getBoundingClientRect().right));

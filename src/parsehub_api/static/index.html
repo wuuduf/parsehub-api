@@ -9,8 +9,8 @@
 </head>
 <body>
 
+<div class="ambient" aria-hidden="true"></div>
 <div id="root">
-  <canvas id="aurora" aria-hidden="true"></canvas>
 
   <header class="topbar glass-panel shell" id="glassHeader">
     <div class="brand">
@@ -52,8 +52,9 @@
 <dialog id="keyDialog">
   <h3>连接你的 ParseHub</h3>
   <p class="hint">输入管理员为你生成的 API Key，密钥只保存在当前浏览器中。</p>
-  <input id="apiKey" type="password" placeholder="ph_… 或静态 API Key" autocomplete="off">
+  <input id="apiKey" type="password" aria-label="API Key" placeholder="ph_… 或静态 API Key" autocomplete="off">
   <label class="remember"><input id="remember" type="checkbox"> 保存在此设备（使用 localStorage）</label>
+  <p class="dialog-status" role="status"></p>
   <div class="row">
     <button class="btn primary" id="saveKeyBtn" type="button">保存</button>
     <button class="btn" id="cancelKeyBtn" type="button">取消</button>

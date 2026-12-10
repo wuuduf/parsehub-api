@@ -1,6 +1,5 @@
-import { startAurora } from "/static/aurora.js";
-import { tryLiquidGlass } from "/static/glass.js";
 import { initTheme } from "/static/theme.js";
+import { toast } from "/static/feedback.js";
 
 initTheme();
 
@@ -14,22 +13,6 @@ const PLATFORM_STYLE = {
   douyin: { color: "#fe2c55", glyph: "抖" },
   twitter: { color: "#1d9bf0", glyph: "X" },
 };
-
-startAurora($("aurora"), [
-  "rgba(84, 58, 255, 0.55)",
-  "rgba(34, 211, 238, 0.34)",
-  "rgba(244, 114, 182, 0.30)",
-  "rgba(59, 130, 246, 0.38)",
-  "rgba(147, 92, 255, 0.30)",
-]);
-
-tryLiquidGlass({
-  root: $("root"),
-  elements: [$("glassHeader")],
-  configs: {
-    glassHeader: { cornerRadius: 37, zRadius: 26, blurAmount: 0.32, refraction: 0.55, brightness: -0.07, shadowOpacity: 0.25 },
-  },
-});
 
 let sections = [];
 let active = "all";
@@ -96,21 +79,20 @@ function card(item, label) {
 
 function render() {
   const board = $("board");
-  const visible = sections.filter((s) => active === "all" || s.platform === active);
-  if (!visible.length) {
+  if (!sections.length) {
     board.innerHTML = '<div class="board-empty glass-card">暂无榜单数据，请稍后刷新。</div>';
     return;
   }
-  board.innerHTML = visible.map((section) => {
+  board.innerHTML = sections.map((section) => {
     const regionPicker = section.platform === "youtube" && ytRegions.length > 1
       ? `<select class="region-select" data-yt-region aria-label="选择地区">${ytRegions.map((r) => `<option value="${esc(r.code)}" ${r.code === ytSelected ? "selected" : ""}>${esc(r.label)}</option>`).join("")}</select>`
       : "";
     if (!section.items.length) {
       const note = section.ok ? "暂无内容" : "抓取失败，稍后重试";
-      return `<div class="board-section"><div class="board-head"><h3>${esc(section.label)}</h3><span class="${section.ok ? "count" : "stale"}">${note}</span>${regionPicker}</div></div>`;
+      return `<div class="board-section" data-platform="${esc(section.platform)}"><div class="board-head"><h3>${esc(section.label)}</h3><span class="${section.ok ? "count" : "stale"}">${note}</span>${regionPicker}</div></div>`;
     }
     const grid = section.items.map((it) => card({ ...it, platform: section.platform }, section.label)).join("");
-    return `<div class="board-section">
+    return `<div class="board-section" data-platform="${esc(section.platform)}">
       <div class="board-head"><h3>${esc(section.label)}</h3><span class="count">${section.items.length} 条</span>${regionPicker}</div>
       <div class="rank-grid">${grid}</div>
     </div>`;
@@ -119,17 +101,26 @@ function render() {
 
 function renderFilters() {
   const filters = $("filters");
-  const chips = [`<button class="chip ${active === "all" ? "active" : ""}" data-p="all">全部</button>`]
-    .concat(sections.map((s) => `<button class="chip ${active === s.platform ? "active" : ""}" data-p="${s.platform}">${esc(s.label)}</button>`));
+  const chips = ['<button class="chip" data-p="all">全部</button>']
+    .concat(sections.map((s) => `<button class="chip" data-p="${esc(s.platform)}">${esc(s.label)}</button>`));
   filters.innerHTML = chips.join("");
+}
+
+function selectPlatform(platform) {
+  active = platform;
+  for (const chip of $("filters").querySelectorAll("[data-p]")) {
+    const selected = chip.dataset.p === active;
+    chip.classList.toggle("active", selected);
+    chip.setAttribute("aria-pressed", String(selected));
+  }
+  for (const section of $("board").querySelectorAll("[data-platform]")) {
+    section.hidden = active !== "all" && section.dataset.platform !== active;
+  }
 }
 
 $("filters").addEventListener("click", (event) => {
   const chip = event.target.closest("[data-p]");
-  if (!chip) return;
-  active = chip.dataset.p;
-  renderFilters();
-  render();
+  if (chip && chip.dataset.p !== active) selectPlatform(chip.dataset.p);
 });
 
 // avatar fallback when a post cover 404s
@@ -153,6 +144,10 @@ $("board").addEventListener("change", (event) => {
 });
 
 async function load(region) {
+  const board = $("board");
+  const select = board.querySelector("[data-yt-region]");
+  if (select) select.disabled = true;
+  board.setAttribute("aria-busy", "true");
   try {
     const url = region ? `/api/v1/showcase?yt_region=${encodeURIComponent(region)}` : "/api/v1/showcase";
     const response = await fetch(url);
@@ -163,8 +158,20 @@ async function load(region) {
     ytSelected = payload.data.youtube_selected || null;
     renderFilters();
     render();
+    selectPlatform(sections.some(s => s.platform === active) ? active : "all");
+    if (select && (document.activeElement === document.body || document.activeElement === select)) {
+      board.querySelector("[data-yt-region]")?.focus({ preventScroll: true });
+    }
   } catch (error) {
-    $("board").innerHTML = `<div class="board-empty glass-card">加载失败：${esc(error.message)}</div>`;
+    if (select) {
+      select.value = ytSelected;
+      toast(`地区切换失败：${error.message}`);
+    } else {
+      board.innerHTML = `<div class="board-empty glass-card" role="alert">加载失败：${esc(error.message)}</div>`;
+    }
+  } finally {
+    if (select) select.disabled = false;
+    board.removeAttribute("aria-busy");
   }
 }
 

@@ -30,6 +30,13 @@ function icon(theme) {
 
 export function initTheme(buttonId = "themeBtn") {
   apply(current());
+  const syncVisibility = () => document.documentElement.toggleAttribute("data-paused", document.hidden);
+  syncVisibility();
+  document.addEventListener("visibilitychange", syncVisibility);
+  const params = new URLSearchParams(location.search);
+  if (params.get("glass") === "1" && params.get("noglass") !== "1") {
+    import("/static/glass.js").then(({ enableGlass }) => enableGlass()).catch(console.warn);
+  }
   const button = document.getElementById(buttonId);
   if (!button) return;
   const sync = () => {

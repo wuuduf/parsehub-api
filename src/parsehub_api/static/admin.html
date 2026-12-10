@@ -9,8 +9,8 @@
 </head>
 <body>
 
+<div class="ambient" aria-hidden="true"></div>
 <div id="root">
-  <canvas id="aurora" aria-hidden="true"></canvas>
 
   <header class="topbar glass-panel shell" id="glassHeader">
     <div class="brand">
@@ -29,7 +29,7 @@
   <section id="login" class="login-card glass-panel" >
     <h2>管理员认证</h2>
     <p>输入服务器环境变量 <b>PARSEHUB_ADMIN_TOKEN</b>，密钥只保存在当前浏览器会话中。</p>
-    <input id="token" type="password" placeholder="管理员密钥" autocomplete="off">
+    <input id="token" type="password" aria-label="管理员密钥" placeholder="管理员密钥" autocomplete="off">
     <div class="row" style="margin-top:16px">
       <button class="btn primary" id="loginBtn" type="button">进入管理台</button>
     </div>
@@ -90,6 +90,7 @@
   <label class="remember"><input id="removeProxy" type="checkbox"> 移除已保存的代理</label>
   <label class="lbl" for="cookie">Cookie</label>
   <textarea id="cookie" class="field" rows="5" placeholder="Cookie Header、JSON 或 key=value; ...；留空则保留原 Cookie"></textarea>
+  <p class="dialog-status" role="status"></p>
   <div class="row">
     <button class="btn primary" id="saveCredentialBtn" type="button">保存</button>
     <button class="btn danger" id="clearCredentialBtn" type="button">清除配置</button>
@@ -101,6 +102,7 @@
   <h3>API Key 已生成</h3>
   <p class="muted">请立即复制，关闭后无法再次查看。</p>
   <div id="newSecret" class="secret"></div>
+  <p class="dialog-status" role="status"></p>
   <div class="row">
     <button class="btn primary" id="copySecretBtn" type="button">复制</button>
     <button class="btn" id="closeSecretBtn" type="button">完成</button>
