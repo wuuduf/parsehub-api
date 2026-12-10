@@ -61,7 +61,14 @@ async def authorize(request: Request) -> str:
         )
     identity = principal.identity if principal else hashlib.sha256(token.encode()).hexdigest()[:16]
     quota_limit = principal.daily_quota if principal else None
-    quota_allowed, remaining = await request.app.state.daily_quota.consume(identity, quota_limit)
+    request.state.identity = identity
+    request.state.quota_limit = quota_limit
+    return identity
+
+
+async def authorize_work(request: Request) -> str:
+    identity = await authorize(request)
+    quota_allowed, remaining = await request.app.state.daily_quota.consume(identity, request.state.quota_limit)
     if not quota_allowed:
         raise APIError(429, "DAILY_QUOTA_EXCEEDED", "今日请求额度已用完", details={"remaining": 0})
     request.state.identity = identity

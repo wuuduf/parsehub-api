@@ -10,6 +10,7 @@ from ..base.base import BaseParser
 class TieBaParser(BaseParser):
     __platform__ = Platform.TIEBA
     __supported_type__ = ["视频", "图文"]
+    __hosts__ = ("tieba.baidu.com",)
     __match__ = r"^(http(s)?://)?.+tieba.baidu.com/p/\d+"
 
     async def _do_parse(self, raw_url: str) -> Union["ImageParseResult", "VideoParseResult"]:

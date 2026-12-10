@@ -6,10 +6,13 @@ homepage can offer a region picker without extra API calls per request."""
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from collections.abc import Awaitable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+
+from redis.asyncio import Redis
 
 from parsehub.utils.helpers import SecretCookie
 
@@ -49,7 +52,10 @@ class ShowcaseService:
         settings: Settings,
         admin_store: AdminStore,
         circuit: CircuitBreaker,
+        redis: Redis | None = None,
     ) -> None:
+        self.redis = redis
+        self._refresh_lock = asyncio.Lock()
         self.settings = settings
         self.admin_store = admin_store
         self.circuit = circuit
@@ -65,7 +71,11 @@ class ShowcaseService:
         raw = self.admin_store.get_setting(_YT_REGIONS_KEY, "")
         picked = [r.strip().upper() for r in raw.split(",") if r.strip()]
         valid = [r for r in picked if r in REGIONS]
-        return valid or list(DEFAULT_REGIONS)
+        return valid or (
+            [self.settings.youtube_region.upper()]
+            if self.settings.youtube_region.upper() in REGIONS
+            else list(DEFAULT_REGIONS)
+        )
 
     async def _refresh_one(self, platform: str, item_limit: int, region: str | None = None) -> None:
         provider = PROVIDERS.get(platform)
@@ -91,14 +101,19 @@ class ShowcaseService:
                 youtube_region=region or self.settings.youtube_region,
             )
             items = await asyncio.wait_for(provider(ctx), timeout=FETCH_TIMEOUT)
+        except asyncio.CancelledError:
+            await self.circuit.abandon(circuit_key)
+            raise
         except Exception as exc:  # noqa: BLE001 - isolate per-platform failures
             await self.circuit.failure(circuit_key)
+            await self._load_shared([key])
             async with self._lock:
                 section = self._sections.get(key) or PlatformSection(platform, label)
                 section.ok = False
                 section.error = type(exc).__name__
                 self._sections[key] = section
-            logger.warning("showcase refresh failed key=%s error=%s", key, exc)
+            await self._publish(key)
+            logger.warning("showcase refresh failed key=%s error=%s", key, type(exc).__name__)
             return
         await self.circuit.success(circuit_key)
         async with self._lock:
@@ -106,27 +121,70 @@ class ShowcaseService:
                 platform=platform, label=label, items=items, fetched_at=time.time(), ok=True, error=None
             )
 
-    async def refresh_all(self) -> None:
-        config = await asyncio.to_thread(self.admin_store.get_showcase_config, list(PLATFORM_LABELS))
+        await self._publish(key)
+
+    async def _publish(self, key: str) -> None:
+        if self.redis is not None:
+            await self.redis.hset("parsehub:showcase:sections", key, json.dumps(asdict(self._sections[key])))
+
+    async def _load_shared(self, keys: list[str]) -> None:
+        if not keys or self.redis is None:
+            return
+        values = await self.redis.hmget("parsehub:showcase:sections", keys)
+        async with self._lock:
+            for key, raw in zip(keys, values, strict=True):
+                if raw:
+                    data = json.loads(raw)
+                    data["items"] = [RankItem(**item) for item in data["items"]]
+                    self._sections[key] = PlatformSection(**data)
+
+    async def refresh_all(self, *, scheduled: bool = False) -> bool:
+        async with self._refresh_lock:
+            if self.redis is None:
+                await self._refresh_enabled()
+                return True
+            lock = self.redis.lock("parsehub:showcase:refresh", timeout=90, blocking_timeout=0)
+            if not await lock.acquire(blocking=False):
+                return False
+            try:
+                if scheduled and await self.redis.exists("parsehub:showcase:fresh"):
+                    return False
+                await self._refresh_enabled()
+                await self.redis.set("parsehub:showcase:fresh", "1", ex=self.settings.showcase_refresh_interval)
+                return True
+            finally:
+                if await lock.owned():
+                    await lock.release()
+
+    async def _refresh_enabled(self) -> None:
+        config = await asyncio.to_thread(
+            self.admin_store.get_showcase_config, list(PLATFORM_LABELS), self.settings.showcase_item_limit
+        )
         tasks: list[Awaitable[None]] = []
         for platform, cfg in config.items():
             if not cfg["enabled"] or platform not in PROVIDERS:
                 continue
             if platform == "youtube":
-                tasks += [self._refresh_one(platform, cfg["item_limit"], r) for r in self.enabled_regions()]
+                tasks += [
+                    self._refresh_one(platform, cfg["item_limit"], r)
+                    for r in await asyncio.to_thread(self.enabled_regions)
+                ]
             else:
                 tasks.append(self._refresh_one(platform, cfg["item_limit"]))
         await asyncio.gather(*tasks)
 
     async def snapshot(self, yt_region: str | None = None) -> ShowcaseSnapshot:
-        config = await asyncio.to_thread(self.admin_store.get_showcase_config, list(PLATFORM_LABELS))
+        config = await asyncio.to_thread(
+            self.admin_store.get_showcase_config, list(PLATFORM_LABELS), self.settings.showcase_item_limit
+        )
         ordered = sorted(
             (p for p, c in config.items() if c["enabled"] and p in PROVIDERS),
             key=lambda p: config[p]["position"],
         )
-        regions = self.enabled_regions()
+        regions = await asyncio.to_thread(self.enabled_regions)
         want = yt_region.upper() if yt_region else ""
         selected = want if want in regions else (regions[0] if regions else None)
+        await self._load_shared([self._key(p, selected if p == "youtube" else None) for p in ordered])
         sections: list[PlatformSection] = []
         async with self._lock:
             for platform in ordered:
@@ -141,15 +199,15 @@ class ShowcaseService:
 
     async def run(self) -> None:
         try:
-            await self.refresh_all()
-        except Exception:  # noqa: BLE001
-            logger.exception("initial showcase refresh failed")
+            await self.refresh_all(scheduled=True)
+        except Exception as exc:
+            logger.warning("initial showcase refresh failed type=%s", type(exc).__name__)
         while True:
             await asyncio.sleep(self.settings.showcase_refresh_interval)
             try:
-                await self.refresh_all()
-            except Exception:  # noqa: BLE001
-                logger.exception("scheduled showcase refresh failed")
+                await self.refresh_all(scheduled=True)
+            except Exception as exc:
+                logger.warning("scheduled showcase refresh failed type=%s", type(exc).__name__)
 
     def start(self) -> None:
         if self._task is None:

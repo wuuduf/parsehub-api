@@ -51,7 +51,9 @@ async def admin_status(request: Request) -> dict:
 @router.get("/api/admin/showcase", tags=["admin"], dependencies=[Depends(authorize_admin)])
 async def get_showcase(request: Request) -> dict:
     labels = PLATFORM_LABELS
-    config = await asyncio.to_thread(request.app.state.admin_store.get_showcase_config, list(labels))
+    config = await asyncio.to_thread(
+        request.app.state.admin_store.get_showcase_config, list(labels), request.app.state.settings.showcase_item_limit
+    )
     snap = await request.app.state.showcase.snapshot()
     sections = {s.platform: s for s in snap.sections}
     platforms = [
@@ -66,7 +68,7 @@ async def get_showcase(request: Request) -> dict:
         }
         for platform, label in labels.items()
     ]
-    enabled_regions = request.app.state.showcase.enabled_regions()
+    enabled_regions = await asyncio.to_thread(request.app.state.showcase.enabled_regions)
     return _success(
         request,
         {
@@ -103,8 +105,8 @@ async def set_showcase(platform: str, payload: ShowcaseConfigRequest, request: R
 
 @router.post("/api/admin/showcase/refresh", tags=["admin"], dependencies=[Depends(authorize_admin)])
 async def refresh_showcase(request: Request) -> dict:
-    await request.app.state.showcase.refresh_all()
-    return _success(request, {"refreshed": True})
+    refreshed = await request.app.state.showcase.refresh_all()
+    return _success(request, {"refreshed": refreshed})
 
 
 @router.get("/api/admin/keys", tags=["admin"], dependencies=[Depends(authorize_admin)])
@@ -173,7 +175,13 @@ async def set_credential(platform: str, payload: CredentialUpdateRequest, reques
             )
         if missing_recommended:
             warnings.append(f"未检测到推荐字段：{', '.join(missing_recommended)}")
-    await asyncio.to_thread(request.app.state.admin_store.set_credential, platform, payload.cookie, payload.proxy)
+    await asyncio.to_thread(
+        request.app.state.admin_store.set_credential,
+        platform,
+        payload.cookie,
+        payload.proxy,
+        preserve_proxy="proxy" not in payload.model_fields_set,
+    )
     return _success(request, {"saved": True, "warnings": warnings})
 
 

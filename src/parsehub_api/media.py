@@ -13,6 +13,7 @@ from fastapi import Request
 from fastapi.responses import Response, StreamingResponse
 
 from .errors import APIError
+from .metrics import Metrics
 from .netguard import guarded_client, open_stream, validate_public_url
 from .signing import issue_token, verify_token
 
@@ -34,6 +35,34 @@ class MediaTarget:
     proxy: str | None = None
 
 
+@dataclass(slots=True)
+class MediaFiles:
+    primary: MediaTarget
+    paired: MediaTarget | None
+    qualities: list[MediaTarget]
+
+    @classmethod
+    def from_item(cls, item: dict) -> MediaFiles:
+        def target(url: str, suffix: str, ext: str, headers: dict) -> MediaTarget:
+            return MediaTarget(url, f"{item['id']}{suffix}.{ext}", headers, item.get("_proxy"))
+
+        headers = item.get("_headers", {})
+        primary = target(item["url"], "", item.get("extension") or "bin", headers)
+        paired = (
+            target(item["paired_video_url"], "_live", item.get("paired_video_extension") or "mp4", headers)
+            if item.get("paired_video_url")
+            else None
+        )
+        qualities = [
+            target(q["url"], "_" + q["id"], q.get("extension") or "mp4", q.get("_headers", headers))
+            for q in item.get("qualities", [])
+        ]
+        return cls(primary, paired, qualities)
+
+    def downloads(self) -> list[MediaTarget]:
+        return [self.primary, self.paired] if self.paired else [self.primary]
+
+
 class MediaTokenStore:
     """Signed opaque tokens backed by bounded in-process state.
 
@@ -49,14 +78,21 @@ class MediaTokenStore:
         self._lock = asyncio.Lock()
 
     async def issue(self, target: MediaTarget) -> tuple[str, int]:
-        token, token_id, expires = issue_token(self.secret, self.ttl)
         async with self._lock:
             self._purge_locked()
-            if len(self._targets) >= self.max_items:
-                oldest = min(self._targets, key=lambda key: self._targets[key][0])
-                self._targets.pop(oldest, None)
-            self._targets[token_id] = (float(expires), target)
+            return self._issue_locked(target)
+
+    def _issue_locked(self, target: MediaTarget) -> tuple[str, int]:
+        token, token_id, expires = issue_token(self.secret, self.ttl)
+        if len(self._targets) >= self.max_items:
+            self._targets.pop(next(iter(self._targets)))
+        self._targets[token_id] = (float(expires), target)
         return token, expires
+
+    async def issue_many(self, targets: list[MediaTarget]) -> list[str]:
+        async with self._lock:
+            self._purge_locked()
+            return [self._issue_locked(target)[0] for target in targets]
 
     async def resolve(self, token: str) -> MediaTarget:
         token_id = verify_token(self.secret, token)
@@ -74,13 +110,17 @@ class MediaTokenStore:
 
 
 class MediaGateway:
-    def __init__(self, *, timeout: int, max_bytes: int, allow_private: bool = False) -> None:
+    def __init__(
+        self, *, timeout: int, max_bytes: int, allow_private: bool = False, metrics: Metrics | None = None
+    ) -> None:
         self.timeout = timeout
         self.max_bytes = max_bytes
+        self.metrics = metrics
         self.allow_private = allow_private
 
     async def proxy(self, request: Request, target: MediaTarget) -> Response:
-        headers = dict(target.headers)
+        headers = {k: v for k, v in target.headers.items() if k.lower() != "accept-encoding"}
+        headers["Accept-Encoding"] = "identity"
         for name in ("range", "if-range", "if-none-match", "if-modified-since"):
             if value := request.headers.get(name):
                 headers[name] = value
@@ -127,8 +167,14 @@ class MediaGateway:
                 async for chunk in upstream.aiter_raw():
                     seen += len(chunk)
                     if seen > self.max_bytes:
-                        break
+                        if self.metrics:
+                            await self.metrics.increment("media_interrupted_total", reason="size_limit")
+                        raise RuntimeError("Media size limit exceeded during transfer")
                     yield chunk
+            except httpx.HTTPError:
+                if self.metrics:
+                    await self.metrics.increment("media_interrupted_total", reason="upstream")
+                raise RuntimeError("Media transfer interrupted") from None
             finally:
                 await upstream.aclose()
                 await client.aclose()
@@ -157,6 +203,7 @@ def _response_headers(headers: httpx.Headers, filename: str) -> dict[str, str]:
         "cache-control",
         "content-length",
         "content-range",
+        "content-encoding",
         "content-type",
         "etag",
         "expires",

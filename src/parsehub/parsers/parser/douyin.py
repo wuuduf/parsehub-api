@@ -23,6 +23,7 @@ from ..base.base import BaseParser
 class DouyinParser(BaseParser):
     __platform__ = Platform.DOUYIN
     __supported_type__ = ["视频", "图文", "日常"]
+    __hosts__ = ("douyin.com", "iesdouyin.com")
     __match__ = r"^(http(s)?://)?.+douyin.com/(?!share/user|qishui).+"
     __redirect_keywords__ = ["v.douyin", "iesdouyin"]
     __reserved_parameters__ = ["modal_id"]

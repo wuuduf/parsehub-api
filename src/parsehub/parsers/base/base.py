@@ -11,6 +11,7 @@ from ... import parsers
 from ...types import AnyParseResult, ParseError
 from ...types.platform import Platform
 from ...utils.helpers import UA, SecretCookie, match_url
+from ...utils.netguard import guarded_client, open_stream
 
 
 class BaseParser(ABC):
@@ -21,6 +22,7 @@ class BaseParser(ABC):
     """平台"""
     __supported_type__: list[str] = []
     """支持的类型, 例如: 图文, 视频, 动态"""
+    __hosts__: tuple[str, ...] = ()
     __match__: str | None = None
     """匹配规则"""
     __reserved_parameters__: list[str] = []
@@ -56,7 +58,20 @@ class BaseParser(ABC):
     def match(cls, text: str) -> bool:
         """判断是否匹配该解析器"""
         url = match_url(text)
-        return bool(cls.__match__ and re.match(cls.__match__, url))
+        return bool(cls.__match__ and re.match(cls.__match__, url) and cls._accepts_host(url))
+
+    @classmethod
+    def _accepts_host(cls, url: str) -> bool:
+        if not cls.__hosts__:
+            return True
+        try:
+            parsed = urlparse(url if "://" in url else "https://" + url)
+            host = (parsed.hostname or "").lower().rstrip(".")
+            if parsed.scheme not in {"http", "https"} or parsed.username is not None or parsed.password is not None:
+                return False
+            return any(host == domain or host.endswith("." + domain) for domain in cls.__hosts__)
+        except ValueError:
+            return False
 
     async def parse(self, url: str) -> AnyParseResult:
         """解析
@@ -64,6 +79,8 @@ class BaseParser(ABC):
         :return: 解析结果
         """
         raw_url = await self.get_raw_url(url, clean_all=False)
+        if not self._accepts_host(raw_url):
+            raise ParseError("链接目标与平台不匹配")
         result = await self._do_parse(raw_url)
         result.platform = self.__platform__
         raw_url_clean = self._clean_params(raw_url, self.__after_clean_parameters__)
@@ -110,13 +127,10 @@ class BaseParser(ABC):
         if not url.startswith("http"):
             url = f"https://{url}"
         if any(x in url for x in self.__redirect_keywords__):
-            async with httpx.AsyncClient(proxy=self.proxy, timeout=30) as client:
+            async with guarded_client(proxy=self.proxy, timeout=30) as client:
                 try:
-                    r = await client.get(
-                        url,
-                        follow_redirects=True,
-                        headers={"User-Agent": UA},
-                    )
+                    r = await open_stream(client, "GET", url, headers={"User-Agent": UA})
+                    await r.aclose()
                 except (httpx.ReadTimeout, httpx.ConnectTimeout) as e:
                     raise ParseError("获取原始链接超时") from e
                 except Exception as e:

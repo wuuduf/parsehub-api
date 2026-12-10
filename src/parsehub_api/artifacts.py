@@ -14,14 +14,17 @@ class S3ArtifactStore:
         self.bucket = bucket
         self.client: Any = boto3.client("s3", endpoint_url=endpoint, region_name=region)
 
+    def key_for(self, job_id: str) -> str:
+        return f"parsehub-jobs/{job_id}.zip"
+
     async def upload(self, job_id: str, path: Path) -> str:
-        key = f"parsehub-jobs/{job_id}.zip"
+        key = self.key_for(job_id)
         await asyncio.to_thread(
             self.client.upload_file,
             str(path),
             self.bucket,
             key,
-            ExtraArgs={"ContentType": "application/zip"},
+            ExtraArgs={"ContentType": "application/zip", "ContentDisposition": f'attachment; filename="{job_id}.zip"'},
         )
         return key
 

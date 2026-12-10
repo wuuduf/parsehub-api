@@ -17,6 +17,7 @@ from ...types import (
 class XiaoHeiHeParser(BaseParser):
     __platform__ = Platform.XIAOHEIHE
     __supported_type__ = ["视频", "图文"]
+    __hosts__ = ("xiaoheihe.cn",)
     __match__ = r"^(http(s)?://)?.+xiaoheihe.cn/(v3|app)/bbs/(app|link).+"
     __redirect_keywords__ = ["api.xiaoheihe"]
 

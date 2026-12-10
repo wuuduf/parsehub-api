@@ -48,21 +48,8 @@ fi
 echo "CPU 架构: ${ARCH}"
 echo "镜像: ${PARSEHUB_IMAGE:-ghcr.io/wuuduf/parsehub-api:latest}"
 docker compose -f compose.prod.yaml pull
-docker compose -f compose.prod.yaml up -d --remove-orphans
+docker compose -f compose.prod.yaml up -d --wait --wait-timeout 120 --remove-orphans
 docker compose -f compose.prod.yaml ps
-
-echo "等待健康检查……"
-i=0
-while [ "$i" -lt 30 ]; do
-  if curl -fsS "http://127.0.0.1:${PARSEHUB_PORT:-8000}/health/live" >/dev/null 2>&1; then
-    echo "部署成功：本机访问 http://127.0.0.1:${PARSEHUB_PORT:-8000}"
-    echo "下一步请配置 Caddy/Nginx HTTPS，详见 docs/VPS_DEPLOY.md。"
-    exit 0
-  fi
-  i=$((i + 1))
-  sleep 2
-done
-
-echo "服务未在预期时间内健康，请运行：" >&2
-echo "docker compose -f compose.prod.yaml logs --tail=200 parsehub-api" >&2
-exit 1
+address="$(docker compose -f compose.prod.yaml port parsehub-api 8000)"
+echo "部署成功，本机访问 http://${address}"
+echo "HTTPS 反向代理配置见 docs/VPS_DEPLOY.md。"

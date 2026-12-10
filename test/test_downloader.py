@@ -12,12 +12,20 @@ from parsehub.utils.downloader import download
 
 class RangeTestHandler(BaseHTTPRequestHandler):
     content: ClassVar[bytes] = b""
+    replacement: ClassVar[bytes | None] = None
+    response_validator: ClassVar[str | None] = None
+    if_ranges: ClassVar[list[str | None]] = []
+    validator: ClassVar[str | None] = '"fixture-v1"'
     support_range: ClassVar[bool] = True
     fail_all: ClassVar[bool] = False
     requests: ClassVar[list[tuple[str, str | None]]] = []
 
     def log_message(self, format: str, *args: object) -> None:
         return
+
+    def end_headers(self):
+        self.send_header("Last-Modified", "Mon, 01 Jun 2026 12:00:00 GMT")
+        super().end_headers()
 
     def do_HEAD(self) -> None:
         self.__class__.requests.append(("HEAD", self.headers.get("Range")))
@@ -28,6 +36,8 @@ class RangeTestHandler(BaseHTTPRequestHandler):
 
         self.send_response(200)
         self.send_header("Content-Length", str(len(self.content)))
+        if self.validator:
+            self.send_header("ETag", self.validator)
         self.send_header("Accept-Ranges", "bytes" if self.support_range else "none")
         self.end_headers()
 
@@ -50,10 +60,20 @@ class RangeTestHandler(BaseHTTPRequestHandler):
             end = min(end, len(self.content) - 1)
             body = self.content[start : end + 1]
             self.send_response(206)
+            self.if_ranges.append(self.headers.get("If-Range"))
+            if self.validator:
+                self.send_header(
+                    "ETag",
+                    self.response_validator
+                    if self.response_validator and range_header != "bytes=0-0"
+                    else self.validator,
+                )
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Content-Range", f"bytes {start}-{end}/{len(self.content)}")
             self.send_header("Accept-Ranges", "bytes")
             self.end_headers()
+            if range_header == "bytes=0-0" and self.replacement is not None:
+                type(self).content = self.replacement
             self.wfile.write(body)
             return
 
@@ -81,6 +101,7 @@ def range_server(*, content: bytes, support_range: bool = True, fail_all: bool =
     Handler.support_range = support_range
     Handler.fail_all = fail_all
     Handler.requests = []
+    Handler.if_ranges = []
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -143,6 +164,31 @@ class DownloaderTest(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(target.read_bytes(), b"old")
             self.assertFalse(list(Path(tmp).glob(".*.parsehub-tmp")))
+
+    async def test_changed_part_version_discards_parts(self):
+        content = b"complete version" * 200
+        with TemporaryDirectory() as tmp, range_server(content=content) as (url, handler):
+            handler.response_validator = '"replacement"'
+            target = Path(tmp) / "video.bin"
+            await download(url, target, connections=3, min_split_size=16)
+            self.assertIn('"fixture-v1"', handler.if_ranges)
+            self.assertIn(("GET", None), handler.requests)
+            self.assertEqual(target.read_bytes(), content)
+            self.assertFalse(list(Path(tmp).glob(".*.parsehub-tmp")))
+
+    async def test_same_second_replacement_without_strong_etag_uses_one_complete_response(self):
+        for validator in (None, 'W/"same"'):
+            with (
+                self.subTest(validator=validator),
+                TemporaryDirectory() as tmp,
+                range_server(content=b"a" * 512) as (url, handler),
+            ):
+                handler.validator = validator
+                handler.replacement = b"b" * 512
+                target = Path(tmp) / "single.bin"
+                await download(url, target, connections=4, min_split_size=10)
+                self.assertEqual(target.read_bytes(), handler.replacement)
+                self.assertEqual(handler.requests, [("HEAD", None), ("GET", "bytes=0-0"), ("GET", None)])
 
     async def test_connections_one_uses_single_request(self):
         content = b"single" * 200

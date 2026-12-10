@@ -545,6 +545,15 @@ label.lbl { display: block; margin: 13px 0 6px; font-size: 13px; color: var(--mu
 
 .top-actions { display: flex; align-items: center; gap: 10px; }
 
+@media (max-width: 480px) {
+  .topbar { flex-wrap: wrap; gap: 8px; padding: 12px 14px; }
+  .topbar .brand { gap: 8px; }
+  .topbar .brand small { display: none; }
+  .top-actions { gap: 6px; flex-wrap: wrap; }
+  .top-actions .btn { white-space: nowrap; padding-inline: 10px; }
+  .top-actions .icon-btn { padding: 0; }
+}
+
 .icon-btn {
   width: 40px;
   height: 40px;
@@ -600,7 +609,8 @@ label.lbl { display: block; margin: 13px 0 6px; font-size: 13px; color: var(--mu
 :root[data-theme="light"] .btn.danger { color: #c0304a; border-color: rgba(255, 114, 133, 0.4); background: rgba(255, 80, 100, 0.1); }
 :root[data-theme="light"] .btn.danger:hover { background: rgba(255, 80, 100, 0.18); }
 
-:root[data-theme="light"] .check { background: rgba(20, 28, 55, 0.05); }
+:root[data-theme="light"] .check:not(:checked) { background: rgba(20, 28, 55, 0.05); }
+:root[data-theme="light"] .check:checked { background: #5947d4; }
 :root[data-theme="light"] select { background: rgba(20, 28, 55, 0.05); }
 :root[data-theme="light"] select option { background: #fff; }
 

@@ -25,3 +25,19 @@ async def discover_page() -> str:
 @router.get("/parse", response_class=HTMLResponse, include_in_schema=False)
 async def resolver_page() -> str:
     return WEB_HTML
+
+
+docs_router = APIRouter()
+_TEMPLATES = Path(__file__).parent / "templates"
+SWAGGER_HTML = (_TEMPLATES / "swagger.html").read_text(encoding="utf-8")
+REDOC_HTML = (_TEMPLATES / "redoc.html").read_text(encoding="utf-8")
+
+
+@docs_router.get("/docs", response_class=HTMLResponse, include_in_schema=False)
+async def swagger_page() -> str:
+    return SWAGGER_HTML
+
+
+@docs_router.get("/redoc", response_class=HTMLResponse, include_in_schema=False)
+async def redoc_page() -> str:
+    return REDOC_HTML

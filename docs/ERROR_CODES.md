@@ -36,8 +36,10 @@
 | HTTP | code | 含义 | retryable |
 |-----:|------|------|:---------:|
 | 422 | `INVALID_INPUT` | 输入为空或超过 `max_input_length` | 否 |
+| 422 | `MEDIA_FORMAT_UNAVAILABLE` | 视频缺少可直接交付的音视频合一格式 | 否 |
 | 422 | `PLATFORM_UNSUPPORTED` | 无法识别或暂不支持该链接 | 否 |
 | 502 | `UPSTREAM_PARSE_FAILED` | 上游解析失败（消息已脱敏，去除 Cookie/代理凭据） | 是 |
+| 503 | `PARSE_QUEUE_TIMEOUT` | 等待平台或全局执行席位超时 | 是 |
 | 503 | `PLATFORM_CIRCUIT_OPEN` | 该平台连续失败已触发熔断，冷却中 | 是 |
 | 504 | `UPSTREAM_TIMEOUT` | 上游解析超时 | 是 |
 
@@ -58,6 +60,7 @@
 
 | HTTP | code | 含义 | retryable |
 |-----:|------|------|:---------:|
+| 503 | `JOB_QUEUE_FULL` | 运行与排队任务已达容量 | 是 |
 | 404 | `JOB_NOT_FOUND` | 任务不存在或不属于当前身份 | 否 |
 | 409 | `JOB_NOT_READY` | 任务尚未完成，暂不可下载 | 是 |
 | 410 | `JOB_ARTIFACT_EXPIRED` | 任务产物已失效或被清理 | 否 |
@@ -79,4 +82,5 @@
 | HTTP | code | 含义 | retryable |
 |-----:|------|------|:---------:|
 | 422 | `INVALID_INPUT` | 请求体校验失败（`details` 为字段级错误列表） | 否 |
+| 503 | `DEPENDENCY_UNAVAILABLE` | 配置的 Redis 暂不可用 | 是 |
 | 500 | `INTERNAL_ERROR` | 未预期的服务端错误（细节仅记录在服务端日志） | 是 |

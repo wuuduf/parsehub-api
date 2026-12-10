@@ -14,6 +14,7 @@ from ..base.base import BaseParser
 class ZhihuParser(BaseParser):
     __platform__ = Platform.ZHIHU
     __supported_type__ = ["问答", "专栏", "圈子"]
+    __hosts__ = ("zhihu.com",)
     __match__ = r"^(http(s)?://)?(www|zhuanlan).zhihu.com/(pin|question|p)/.*"
 
     async def _do_parse(

@@ -23,8 +23,11 @@ class RangeProbe:
     supports_range: bool
     total_size: int | None = None
     etag: str | None = None
-    last_modified: str | None = None
     content_encoding: str | None = None
+
+    @property
+    def validator(self) -> str | None:
+        return self.etag if self.etag and re.fullmatch(r'"[!#-~\x80-\xff]*"', self.etag) else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,7 +145,7 @@ class SegmentDownloader:
             probe = await self._probe(client)
             if self._should_use_multipart(probe):
                 try:
-                    await self._download_multipart(client, probe.total_size or 0)
+                    await self._download_multipart(client, probe)
                 except FallbackToSingle:
                     self._cleanup_temp_dir()
                     self._reset_progress()
@@ -161,7 +164,6 @@ class SegmentDownloader:
     async def _probe(self, client: httpx.AsyncClient) -> RangeProbe:
         total_size: int | None = None
         etag: str | None = None
-        last_modified: str | None = None
         content_encoding: str | None = None
 
         try:
@@ -173,44 +175,45 @@ class SegmentDownloader:
             if response.status_code < 400:
                 total_size = _parse_int(response.headers.get("Content-Length"))
                 etag = response.headers.get("ETag")
-                last_modified = response.headers.get("Last-Modified")
                 content_encoding = response.headers.get("Content-Encoding")
         except httpx.HTTPError:
             pass
 
         if self.connections <= 1 or (total_size is not None and total_size < self.min_split_size):
-            return RangeProbe(False, total_size, etag, last_modified, content_encoding)
+            return RangeProbe(False, total_size, etag, content_encoding)
         if _has_non_identity_encoding(content_encoding):
-            return RangeProbe(False, total_size, etag, last_modified, content_encoding)
+            return RangeProbe(False, total_size, etag, content_encoding)
 
         try:
-            response = await client.get(
+            async with client.stream(
+                "GET",
                 self.url,
                 headers=self._headers({"Accept-Encoding": "identity", "Range": "bytes=0-0"}),
                 follow_redirects=True,
-            )
+            ) as response:
+                etag = response.headers.get("ETag")
         except httpx.HTTPError:
-            return RangeProbe(False, total_size, etag, last_modified, content_encoding)
+            return RangeProbe(False, total_size, etag, content_encoding)
 
         response_encoding = response.headers.get("Content-Encoding")
         if _has_non_identity_encoding(response_encoding):
-            return RangeProbe(False, total_size, etag, last_modified, response_encoding)
+            return RangeProbe(False, total_size, etag, response_encoding)
 
         if response.status_code == 206:
             parsed_range = _parse_content_range(response.headers.get("Content-Range", ""))
             if parsed_range:
                 start, end, range_total = parsed_range
                 if start == 0 and end == 0 and range_total and range_total > 0:
-                    return RangeProbe(True, range_total, etag, last_modified, response_encoding)
+                    return RangeProbe(True, range_total, etag, response_encoding)
         if response.status_code == 200:
             probed_size = _parse_int(response.headers.get("Content-Length"))
-            return RangeProbe(False, probed_size or total_size, etag, last_modified, response_encoding)
+            return RangeProbe(False, probed_size or total_size, etag, response_encoding)
         if response.status_code == 416:
             parsed_range = _parse_content_range(response.headers.get("Content-Range", ""))
             range_total = parsed_range[2] if parsed_range else total_size
-            return RangeProbe(False, range_total, etag, last_modified, response_encoding)
+            return RangeProbe(False, range_total, etag, response_encoding)
 
-        return RangeProbe(False, total_size, etag, last_modified, response_encoding or content_encoding)
+        return RangeProbe(False, total_size, etag, response_encoding or content_encoding)
 
     async def _download_single(self, client: httpx.AsyncClient, total_size: int | None) -> None:
         complete_path = self._require_complete_path()
@@ -239,12 +242,14 @@ class SegmentDownloader:
             raise DownloadError(f"下载不完整: 期望 {expected_size} 字节, 实际 {current} 字节")
         await self._report_finish(total)
 
-    async def _download_multipart(self, client: httpx.AsyncClient, total_size: int) -> None:
+    async def _download_multipart(self, client: httpx.AsyncClient, probe: RangeProbe) -> None:
+        total_size = probe.total_size or 0
+        validator = probe.validator
         temp_dir = self._require_temp_dir()
         parts_dir = temp_dir.joinpath("parts")
         parts_dir.mkdir(parents=True, exist_ok=True)
         parts = self._build_parts(total_size, parts_dir)
-        tasks = [asyncio.create_task(self._download_part(client, part, total_size)) for part in parts]
+        tasks = [asyncio.create_task(self._download_part(client, part, total_size, validator)) for part in parts]
 
         try:
             await asyncio.gather(*tasks)
@@ -257,7 +262,9 @@ class SegmentDownloader:
         await self._merge_parts(parts, total_size)
         await self._report_finish(total_size)
 
-    async def _download_part(self, client: httpx.AsyncClient, part: RangePart, total_size: int) -> None:
+    async def _download_part(
+        self, client: httpx.AsyncClient, part: RangePart, total_size: int, validator: str | None
+    ) -> None:
         for attempt in range(self.max_retries + 1):
             received = 0
             try:
@@ -266,7 +273,13 @@ class SegmentDownloader:
                 async with client.stream(
                     "GET",
                     self.url,
-                    headers=self._headers({"Accept-Encoding": "identity", "Range": f"bytes={part.start}-{part.end}"}),
+                    headers=self._headers(
+                        {
+                            "Accept-Encoding": "identity",
+                            "Range": f"bytes={part.start}-{part.end}",
+                            **({"If-Range": validator} if validator else {}),
+                        }
+                    ),
                     follow_redirects=True,
                 ) as response:
                     if response.status_code == 200:
@@ -275,6 +288,8 @@ class SegmentDownloader:
                     if response.status_code != 206:
                         raise DownloadError(f"分片下载失败: HTTP {response.status_code}")
                     if _has_non_identity_encoding(response.headers.get("Content-Encoding")):
+                        raise FallbackToSingle
+                    if response.headers.get("ETag") != validator:
                         raise FallbackToSingle
                     self._validate_part_response(part, response.headers, total_size)
 
@@ -342,6 +357,7 @@ class SegmentDownloader:
         return (
             self.connections > 1
             and probe.supports_range
+            and probe.validator is not None
             and probe.total_size is not None
             and probe.total_size > 0
             and probe.total_size >= self.min_split_size

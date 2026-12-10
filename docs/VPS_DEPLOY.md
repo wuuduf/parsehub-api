@@ -244,7 +244,7 @@ git pull --ff-only
 ./scripts/update-vps.sh
 ```
 
-脚本会拉取当前 CPU 架构的新镜像、滚动重建容器并清理旧镜像。
+脚本会拉取当前 CPU 架构的新镜像、重建容器并等待就绪检查通过。
 
 指定版本，避免始终跟随 `latest`：
 
@@ -262,27 +262,25 @@ sed -i 's|^PARSEHUB_IMAGE=.*|PARSEHUB_IMAGE=ghcr.io/wuuduf/parsehub-api:v0.9.0|'
 
 ## 10. 备份和恢复
 
-管理数据位于 Docker 卷 `admin-data`。备份 SQLite：
+备份与恢复主机需要 Docker Compose 和 Python 3（含标准库 sqlite3）。从项目根目录执行备份。脚本通过当前 Compose 项目的服务挂卷读取 SQLite，快照包括已提交的 WAL 数据。生成的归档同时保存原 `.env`，请将其存放在受限位置。
 
 ```bash
 cd /opt/parsehub-api
 mkdir -p backups
-docker compose -f compose.prod.yaml exec -T parsehub-api \
-  sh -c 'cat /data/parsehub-admin.db' > "backups/parsehub-admin-$(date +%F-%H%M).db"
-cp .env "backups/env-$(date +%F-%H%M)"
-chmod 600 backups/*
+APP_DIR="$PWD" OUT_DIR="$PWD/backups" sh scripts/migrate-backup.sh
 ```
 
-必须同时安全备份 `.env` 中的 `PARSEHUB_TOKEN_SECRET`。没有原 Secret，就无法解密 Cookie，也无法继续校验已有动态 API Key。
+将归档安全传到目标主机。恢复时使用空项目目录或停止目标项目后恢复。恢复时按目标目录确定 Compose 项目名，并将它保存到部署配置中。也可通过 `COMPOSE_PROJECT_NAME` 明确指定。已有部署会核对管理数据库挂载位置，遇到卷名或数据库路径不一致时会在写入前退出。
 
-恢复前停止服务：
+新版迁移包默认沿用备份时实际发布的宿主端口。旧清单记录为 8000 时，脚本读取归档 Compose 和 .env 的端口映射；可用 `--port` 显式覆盖。脚本校验快照，通过 SQLite Backup API 恢复数据库。文件安装或数据库写入失败时，会还原此次替换的部署文件。数据库恢复成功后启动服务并检查就绪状态。
 
 ```bash
-docker compose -f compose.prod.yaml stop parsehub-api
-docker compose -f compose.prod.yaml run --rm -T parsehub-api \
-  sh -c 'cat > /data/parsehub-admin.db' < backups/你的数据库.db
-docker compose -f compose.prod.yaml up -d
+archive=/path/to/parsehub-migrate-YYYYMMDD-HHMMSS.tar.gz
+tar xzf "$archive" ./migrate-deploy.sh
+sh migrate-deploy.sh --archive "$archive" --dir /opt/parsehub-api
 ```
+
+任务目录和对象存储的迁移范围见 [部署与运维](OPERATIONS.md)。
 
 ## 11. 常用运维命令
 

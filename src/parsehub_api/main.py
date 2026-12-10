@@ -15,6 +15,11 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from redis.asyncio import Redis
+from redis.asyncio.retry import Retry
+from redis.backoff import NoBackoff
+from redis.exceptions import RedisError
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from parsehub import ParseHub
 
@@ -36,6 +41,14 @@ from .showcase import ShowcaseService
 from .web import router as web_router
 
 logger = logging.getLogger("parsehub_api")
+
+
+class PageGZipMiddleware(GZipMiddleware):
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http" and scope["path"].startswith(("/api/v1/media/", "/api/v1/jobs/")):
+            await self.app(scope, receive, send)
+        else:
+            await super().__call__(scope, receive, send)
 
 
 def _package_version() -> str:
@@ -62,6 +75,38 @@ _PAGE_CSP = (
 )
 
 
+class RequestContextMiddleware:
+    """Set response headers at ASGI start without buffering or terminating the body stream."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        supplied_id = _REQUEST_ID_PATTERN.sub("", Headers(scope=scope).get("X-Request-ID", ""))[:64]
+        request_id = supplied_id or f"req_{uuid.uuid4().hex}"
+        scope.setdefault("state", {})["request_id"] = request_id
+
+        async def send_response(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["X-Request-ID"] = request_id
+                headers.setdefault("X-Content-Type-Options", "nosniff")
+                headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+                headers.setdefault("X-Frame-Options", "DENY")
+                is_html = headers.get("content-type", "").startswith("text/html")
+                if scope["path"].startswith("/static/") or is_html:
+                    headers["Cache-Control"] = "no-cache"
+                if is_html:
+                    headers.setdefault("Content-Security-Policy", _PAGE_CSP)
+                    headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+            await send(message)
+
+        await self.app(scope, receive, send_response)
+
+
 def _warn_insecure_defaults(settings: Settings) -> None:
     if settings.token_secret == "development-only-change-me":
         logger.warning("PARSEHUB_TOKEN_SECRET 仍是默认值，生产环境请务必设置强随机密钥")
@@ -74,7 +119,17 @@ def _warn_insecure_defaults(settings: Settings) -> None:
 def create_app(*, settings: Settings | None = None, parser: ParseHub | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     _warn_insecure_defaults(settings)
-    redis = Redis.from_url(settings.redis_url, decode_responses=True) if settings.redis_url else None
+    redis = (
+        Redis.from_url(
+            settings.redis_url,
+            decode_responses=True,
+            socket_connect_timeout=2,
+            socket_timeout=2,
+            retry=Retry(NoBackoff(), 0),
+        )
+        if settings.redis_url
+        else None
+    )
     admin_store = AdminStore(settings.admin_db_path, settings.token_secret)
     artifact_store = (
         S3ArtifactStore(bucket=settings.s3_bucket, endpoint=settings.s3_endpoint, region=settings.s3_region)
@@ -89,17 +144,22 @@ def create_app(*, settings: Settings | None = None, parser: ParseHub | None = No
         allow_private=settings.allow_private_media,
         timeout=settings.media_timeout,
         artifact_store=artifact_store,
+        directory=settings.job_dir
+        or (str(Path(settings.admin_db_path).parent / "jobs") if settings.admin_db_path != ":memory:" else None),
+        secret=settings.token_secret,
+        disk_budget=settings.job_disk_budget,
+        max_pending=settings.job_max_pending,
     )
 
     @asynccontextmanager
     async def lifespan(app_: FastAPI) -> AsyncIterator[None]:
-        if redis is not None:
-            await redis.ping()
+        jobs.start()
         if settings.showcase_enabled:
             app_.state.showcase.start()
         yield
         if settings.showcase_enabled:
             await app_.state.showcase.close()
+        await app_.state.resolver.close()
         await jobs.close()
         admin_store.close()
         if redis is not None:
@@ -108,8 +168,8 @@ def create_app(*, settings: Settings | None = None, parser: ParseHub | None = No
     app = FastAPI(
         title=settings.app_name,
         version=_package_version(),
-        docs_url="/docs" if settings.docs_enabled else None,
-        redoc_url="/redoc" if settings.docs_enabled else None,
+        docs_url=None,
+        redoc_url=None,
         lifespan=lifespan,
     )
     parsehub = parser or ParseHub()
@@ -142,6 +202,7 @@ def create_app(*, settings: Settings | None = None, parser: ParseHub | None = No
     app.state.media_gateway = MediaGateway(
         timeout=settings.media_timeout,
         max_bytes=settings.media_max_bytes,
+        metrics=app.state.metrics,
         allow_private=settings.allow_private_media,
     )
     app.state.jobs = jobs
@@ -150,29 +211,15 @@ def create_app(*, settings: Settings | None = None, parser: ParseHub | None = No
         cache=cache,
         timeout=settings.parse_timeout,
         max_concurrent=settings.max_concurrent_parse,
+        platform_concurrency=settings.platform_concurrency,
+        queue_timeout=settings.queue_timeout,
         circuit=app.state.circuit,
         metrics=app.state.metrics,
         admin_store=admin_store,
     )
-    app.state.showcase = ShowcaseService(settings=settings, admin_store=admin_store, circuit=app.state.circuit)
-
-    @app.middleware("http")
-    async def request_context(request: Request, call_next: Any) -> Any:
-        supplied_id = _REQUEST_ID_PATTERN.sub("", request.headers.get("X-Request-ID", ""))[:64]
-        request.state.request_id = supplied_id or f"req_{uuid.uuid4().hex}"
-        response = await call_next(request)
-        response.headers["X-Request-ID"] = request.state.request_id
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        response.headers.setdefault("X-Frame-Options", "DENY")
-        # Static assets change on deploy; force ETag revalidation so browsers never
-        # serve a stale bundle. HTML pages are dynamic and must not be cached either.
-        if request.url.path.startswith("/static/") or response.headers.get("content-type", "").startswith("text/html"):
-            response.headers["Cache-Control"] = "no-cache"
-        if response.headers.get("content-type", "").startswith("text/html"):
-            response.headers.setdefault("Content-Security-Policy", _PAGE_CSP)
-            response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-        return response
+    app.state.showcase = ShowcaseService(
+        settings=settings, admin_store=admin_store, circuit=app.state.circuit, redis=redis
+    )
 
     @app.exception_handler(APIError)
     async def api_error_handler(request: Request, exc: APIError) -> JSONResponse:
@@ -183,15 +230,25 @@ def create_app(*, settings: Settings | None = None, parser: ParseHub | None = No
         details = [{"location": list(item["loc"]), "message": item["msg"]} for item in exc.errors()]
         return _error_response(request, 422, "INVALID_INPUT", "请求参数格式错误", False, details)
 
+    @app.exception_handler(RedisError)
+    async def dependency_error_handler(request: Request, exc: RedisError) -> JSONResponse:
+        await request.app.state.metrics.increment("dependency_errors_total", dependency="redis")
+        return _error_response(request, 503, "DEPENDENCY_UNAVAILABLE", "共享存储暂不可用", True, None)
+
     @app.exception_handler(Exception)
     async def unexpected_error_handler(request: Request, exc: Exception) -> JSONResponse:
-        logger.exception("Unhandled API error request_id=%s", request.state.request_id)
+        logger.error("Unhandled API error request_id=%s type=%s", request.state.request_id, type(exc).__name__)
         return _error_response(request, 500, "INTERNAL_ERROR", "服务端内部错误", True, None)
 
-    app.add_middleware(GZipMiddleware, minimum_size=1024)
+    app.add_middleware(RequestContextMiddleware)
+    app.add_middleware(PageGZipMiddleware, minimum_size=1024)
     app.include_router(router)
     app.include_router(admin_router)
     app.include_router(web_router)
+    if settings.docs_enabled:
+        from .web import docs_router
+
+        app.include_router(docs_router)
     if STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app

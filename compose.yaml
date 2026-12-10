@@ -6,6 +6,7 @@ services:
     environment:
       PARSEHUB_REDIS_URL: redis://redis:6379/0
       PARSEHUB_ADMIN_DB_PATH: /data/parsehub-admin.db
+      PARSEHUB_JOB_DIR: /data/jobs
     ports:
       # Bind to loopback only; Docker port publishing bypasses host firewalls,
       # so never expose the API directly. Put a reverse proxy in front for remote access.
@@ -22,7 +23,7 @@ services:
     security_opt:
       - no-new-privileges:true
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
       interval: 30s
       timeout: 5s
       retries: 3

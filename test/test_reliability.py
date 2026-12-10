@@ -9,7 +9,9 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
+import httpcore
 from fastapi.testclient import TestClient
 
 from parsehub_api.cache import TTLCache
@@ -280,6 +282,36 @@ class MediaRateLimitIntegrationTest(unittest.TestCase):
 
 
 class SSRFPinningIntegrationTest(unittest.TestCase):
+    def test_connection_retries_validated_addresses_within_one_deadline(self):
+        from parsehub.utils import netguard
+
+        async def scenario():
+            stream = object()
+            connect = AsyncMock(side_effect=[httpcore.ConnectError(), stream])
+            candidates = ["2606:4700:4700::1111", "1.1.1.1"]
+            with (
+                patch.object(netguard, "_resolve_public_addresses", new=AsyncMock(return_value=candidates)) as resolve,
+                patch.object(httpcore.AnyIOBackend, "connect_tcp", new=connect),
+            ):
+                result = await netguard._PinningBackend().connect_tcp("cdn.example", 443, timeout=1)
+            self.assertIs(result, stream)
+            resolve.assert_awaited_once_with("cdn.example", 443, "https")
+            self.assertEqual([call.args[0] for call in connect.await_args_list], candidates)
+            self.assertLessEqual(connect.await_args_list[0].kwargs["timeout"], 0.5)
+            self.assertLessEqual(connect.await_args_list[1].kwargs["timeout"], 1)
+
+            async def stall(*args, **kwargs):
+                await asyncio.Future()
+
+            with (
+                patch.object(netguard, "_resolve_public_addresses", new=AsyncMock(return_value=candidates)),
+                patch.object(httpcore.AnyIOBackend, "connect_tcp", side_effect=stall),
+                self.assertRaises(httpcore.ConnectTimeout),
+            ):
+                await asyncio.wait_for(netguard._PinningBackend().connect_tcp("cdn.example", 443, timeout=0.04), 1)
+
+        run(scenario())
+
     def test_gateway_rejects_private_target_when_not_allowed(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), _EchoHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)

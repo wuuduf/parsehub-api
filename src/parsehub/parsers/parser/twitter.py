@@ -23,6 +23,7 @@ from ..base.base import BaseParser
 class TwitterParser(BaseParser):
     __platform__ = Platform.TWITTER
     __supported_type__ = ["视频", "图文"]
+    __hosts__ = ("twitter.com", "x.com", "fixupx.com")
     __match__ = r"^(http(s)?://)?.+(twitter|fixupx|x).com/.*/status/\d+"
 
     async def _do_parse(self, raw_url: str) -> MultimediaParseResult | RichTextParseResult:

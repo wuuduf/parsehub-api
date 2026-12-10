@@ -419,8 +419,8 @@ class MediaHandler(BaseHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def media_server(body):
-    class Handler(MediaHandler):
+def media_server(body, handler_class=MediaHandler):
+    class Handler(handler_class):
         pass
 
     Handler.body = body

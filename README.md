@@ -171,7 +171,7 @@ sudo systemctl reload caddy
 ### 更新与回滚
 
 ```bash
-# 更新到最新镜像（脚本会 pull + 滚动重建 + 清理旧镜像）
+# 更新到最新镜像（脚本会 pull + 重建并等待健康检查）
 ./scripts/update-vps.sh
 ```
 
@@ -189,15 +189,14 @@ PARSEHUB_IMAGE=ghcr.io/wuuduf/parsehub-api:v2.1.1
 
 ### 备份
 
-管理数据（API Key 摘要、加密的平台凭据）存放在 Docker 卷 `admin-data`：
+从项目根目录将管理数据库的一致性快照、源码及原 `.env` 一并归档。脚本通过 Compose 服务定位本项目的数据卷，支持停机备份。
 
 ```bash
 mkdir -p backups
-docker compose -f compose.prod.yaml exec -T parsehub-api \
-  sh -c 'cat /data/parsehub-admin.db' > "backups/admin-$(date +%F).db"
-cp .env "backups/env-$(date +%F)"     # 一并备份，尤其是 TOKEN_SECRET
-chmod 600 backups/*
+APP_DIR="$PWD" OUT_DIR="$PWD/backups" sh scripts/migrate-backup.sh
 ```
+
+旧版升级时先备份，再停止共用管理库的旧进程。首次启动会加密原有代理；如需回退旧版，同时恢复升级前的管理库和密钥。Job 与 S3 产物的保留范围见 [运维说明](docs/OPERATIONS.md)。
 
 ### 常用运维命令
 
@@ -237,7 +236,7 @@ curl -fsS http://127.0.0.1:8000/health/ready                          # 就绪�
 
 ### 第 3 步：用网页解析
 
-1. 打开 `https://你的域名/`。
+1. 打开 `https://你的域名/parse`。
 2. 右上角「API Key」填入第 1 步生成的用户 Key（勾选「保存在此设备」会写入 localStorage）。
 3. 粘贴作品链接或整段分享文案，点「开始解析」（`⌘/Ctrl + Enter` 快捷键）。
 4. 预览媒体、多选、切换视频清晰度，「下载所选」或「打包下载」ZIP。
@@ -311,7 +310,8 @@ curl -L -o media.zip https://你的域名/api/v1/jobs/<job_id>/download -H 'Auth
 | GET/HEAD | `/api/v1/media/{token}` | 签名令牌 | 支持 Range 的媒体流（按来源 IP 限流） |
 | POST | `/api/v1/jobs` | Bearer | 创建打包下载任务 |
 | GET/DELETE | `/api/v1/jobs/{id}` | Bearer | 查询 / 取消任务 |
-| GET | `/api/v1/jobs/{id}/download` | Bearer | 下载任务 ZIP 产物 |
+| POST | `/api/v1/jobs/{id}/download-ticket` | Bearer | 换取仅对该任务有效的两分钟下载 Cookie |
+| GET | `/api/v1/jobs/{id}/download` | Bearer 或下载 Cookie | 下载 ZIP 或重定向到 S3 预签名地址 |
 | GET | `/metrics` | Bearer | Prometheus 文本指标 |
 | GET | `/health/live`、`/health/ready` | 无 | 存活 / 就绪探针 |
 | GET | `/`、`/discover` | 无 | 发现页（各平台热榜，公开只读） |

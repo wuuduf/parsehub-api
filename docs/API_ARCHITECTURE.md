@@ -1,6 +1,6 @@
 # ParseHub API 化架构方案
 
-> 实施状态（2026-07-11）：M1–M4 的核心能力已经落地，包括签名媒体代理、Range/HEAD、异步打包任务、Redis 分布式缓存/限流/额度/Token、平台熔断、多用户 Key、Prometheus 指标和可选 S3 产物存储。多副本 Job worker 仍建议按 `OPERATIONS.md` 独立部署或配置会话粘滞。
+> 实施状态（2026-07-11）：M1–M4 的核心能力已经落地，包括签名媒体代理、Range/HEAD、异步打包任务、Redis 分布式缓存/限流/额度/Token、平台熔断、多用户 Key、Prometheus 指标和可选 S3 产物存储。同机进程可共享本地 Job 目录，跨主机的 Job 路由方式见 [部署与运维](OPERATIONS.md)。
 >
 > **本文是设计方案，部分小节保留了早期提案措辞。以「实际实现」为准的权威来源：**
 > - **端点清单**：README「快速开始」小节
@@ -160,7 +160,7 @@ compose.yaml
 
 - `GET /api/v1/platforms`：基于 `get_platforms()` 返回支持平台及能力（需鉴权）。
 - `GET /health/live`：进程存活，不访问上游。
-- `GET /health/ready`：返回平台数量、`token_secret` 是否已配置、各平台熔断快照。当前实现**不**主动 ping Redis/存储。
+- `GET /health/ready`：返回平台数量、`token_secret` 是否已配置、各平台熔断快照。配置 Redis 时使用一秒超时主动探活，依赖不可用返回 503。
 
 ### 4.3 媒体获取
 
@@ -199,7 +199,7 @@ compose.yaml
 
 > 早期方案里的 `CREDENTIAL_REQUIRED (409)` 未实现——凭据由管理台预先配置，解析失败统一走 `UPSTREAM_PARSE_FAILED`。
 
-响应绝不能包含 Cookie、代理地址、完整 Python 异常或上游响应正文。`services._safe_parse_message` 会在 API 边界剥离 Cookie 片段与 `scheme://user:pass@host` 形式的代理凭据。
+响应绝不能包含 Cookie、代理地址、完整 Python 异常或上游响应正文。Resolver 将上游解析失败映射为稳定的公开消息。
 
 ## 5. 关键请求流程
 

@@ -8,6 +8,7 @@ from ..base.base import BaseParser
 class PipixParser(BaseParser):
     __platform__ = Platform.PIPIX
     __supported_type__ = ["视频", "图文"]
+    __hosts__ = ("pipix.com",)
     __match__ = r"^(http(s)?://)?h5.pipix.com/(s|ppx/item)/.+"
     __redirect_keywords__ = ["/s/"]
 

@@ -104,7 +104,12 @@ async function request(path, options = {}) {
   const contentType = response.headers.get("content-type") || "";
   if (contentType.includes("application/json")) {
     const payload = await response.json();
-    if (!payload.ok) throw new Error(payload.error.message);
+    if (!payload.ok) {
+      const error = new Error(payload.error.message);
+      error.status = response.status;
+      error.retryAfter = payload.error.details?.retry_after;
+      throw error;
+    }
     return payload.data;
   }
   if (!response.ok) throw new Error(`请求失败：HTTP ${response.status}`);
@@ -116,7 +121,6 @@ async function request(path, options = {}) {
 async function parseLink() {
   const text = $("input").value.trim();
   if (!text) { toast("请粘贴链接或分享文案"); return; }
-  sourceInput = text;
   const button = $("parseBtn");
   button.disabled = true;
   button.innerHTML = '<span class="loader"></span>解析中';
@@ -127,6 +131,7 @@ async function parseLink() {
       method: "POST",
       body: JSON.stringify({ input: text, delivery: "auto", include_content: true }),
     });
+    sourceInput = text;
     renderResult(resultData);
   } catch (error) {
     resultBody.innerHTML = `<div class="error-box">${esc(error.message)}</div>`;
@@ -246,55 +251,120 @@ async function downloadSelected() {
   if (!indexes.length) { toast("请先选择媒体"); return; }
   for (const [n, index] of indexes.entries()) {
     const media = resultData.media[index];
-    const anchor = document.createElement("a");
-    anchor.href = chosenUrl(index);
-    anchor.download = `${slug(resultData.post.title)}_${index + 1}.${media.extension || "bin"}`;
-    anchor.target = "_blank";
-    anchor.rel = "noopener";
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
+    const select = resultBody.querySelector(`[data-quality="${index}"]`);
+    const extension = media.qualities?.[Number(select?.value || 0)]?.extension || media.extension || "bin";
+    const base = `${slug(resultData.post.title)}_${index + 1}`;
+    const files = [[chosenUrl(index), `${base}.${extension}`]];
+    if (media.paired_video_url) files.push([media.paired_video_url, `${base}_live.${media.paired_video_extension || "mp4"}`]);
+    for (const [url, name] of files) {
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = name;
+      anchor.click();
+    }
     if (n < indexes.length - 1) await new Promise((resolve) => setTimeout(resolve, 450));
   }
   toast("已发起下载；浏览器可能询问是否允许多个文件");
 }
 
-async function downloadZip(button) {
-  if (!sourceInput) return;
-  button.disabled = true;
-  button.innerHTML = '<span class="loader"></span>打包中';
-  try {
-    const job = await request("/api/v1/jobs", { method: "POST", body: JSON.stringify({ input: sourceInput }) });
-    for (let attempt = 0; attempt < 90; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      const state = await request(`/api/v1/jobs/${job.id}`);
-      if (state.status === "succeeded") {
-        const response = await request(`/api/v1/jobs/${job.id}/download`);
-        const blob = await response.blob();
-        const url = URL.createObjectURL(blob);
-        const anchor = document.createElement("a");
-        anchor.href = url;
-        anchor.download = `${slug(resultData?.post?.title)}.zip`;
-        anchor.click();
-        setTimeout(() => URL.revokeObjectURL(url), 5000);
-        toast("打包下载已开始");
-        return;
-      }
-      if (["failed", "cancelled", "expired"].includes(state.status)) {
-        throw new Error(state.error || "打包任务失败");
-      }
-      if (state.total_files) {
-        button.innerHTML = `<span class="loader"></span>打包中 ${state.completed_files}/${state.total_files}`;
-      }
+let zipTracking;
+const jobStorage = "parsehub_zip_job";
+
+function jobStatus(message, action) {
+  $("jobPanel").hidden = false;
+  $("jobMessage").textContent = message;
+  $("resumeJob").hidden = !action;
+  if (action) $("resumeJob").textContent = action;
+}
+
+function waitForZip(ms, signal) {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const cancel = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", cancel);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+}
+
+async function zipRequest(path, method, signal) {
+  for (;;) {
+    try {
+      const data = await request(path, { method, signal });
+      signal.throwIfAborted();
+      return data;
+    } catch (error) {
+      if (error.status !== 429) throw error;
+      await waitForZip(1000 * (error.retryAfter || 5), signal);
     }
-    throw new Error("打包等待超时");
-  } catch (error) {
-    toast(error.message);
-  } finally {
-    button.disabled = false;
-    button.textContent = "打包下载";
   }
 }
+
+async function pollZip(id, signal) {
+  const path = `/api/v1/jobs/${id}`;
+  let delay = 1000;
+  for (;;) {
+    const state = await zipRequest(path, "GET", signal);
+    if (state.status === "succeeded") {
+      const ticket = await zipRequest(`${path}/download-ticket`, "POST", signal);
+      signal.throwIfAborted();
+      const anchor = document.createElement("a");
+      anchor.href = ticket.url;
+      anchor.download = "";
+      anchor.click();
+      sessionStorage.removeItem(jobStorage);
+      jobStatus("ZIP 已交给浏览器下载。", null);
+      return;
+    }
+    if (["failed", "cancelled", "expired"].includes(state.status)) {
+      sessionStorage.removeItem(jobStorage);
+      throw new Error(state.error || "打包任务已结束，请重新创建。");
+    }
+    jobStatus(state.status === "queued" ? "等待打包…" : `打包中 ${state.completed_files}/${state.total_files}`, null);
+    await waitForZip(delay, signal);
+    delay = Math.min(10000, Math.round(delay * 1.5));
+  }
+}
+
+async function trackZip(button, id, input) {
+  zipTracking?.abort();
+  const controller = new AbortController();
+  const { signal } = controller;
+  zipTracking = controller;
+  button.disabled = true;
+  jobStatus(id ? "正在查询打包任务…" : "正在创建打包任务…", null);
+  try {
+    if (!id) {
+      const job = await request("/api/v1/jobs", { method: "POST", body: JSON.stringify({ input }), signal });
+      signal.throwIfAborted();
+      id = job.id;
+      sessionStorage.setItem(jobStorage, id);
+    }
+    await pollZip(id, signal);
+  } catch (error) {
+    if (signal.aborted) return;
+    if (id && error.status === 404) sessionStorage.removeItem(jobStorage);
+    jobStatus(error.message, sessionStorage.getItem(jobStorage) ? "继续下载" : null);
+  } finally {
+    if (zipTracking === controller) zipTracking = null;
+    button.disabled = false;
+  }
+}
+
+function createZip(button) {
+  if (sourceInput) return trackZip(button, null, sourceInput);
+}
+
+$("resumeJob").addEventListener("click", () => {
+  const id = sessionStorage.getItem(jobStorage);
+  if (id) trackZip($("resumeJob"), id);
+});
+if (sessionStorage.getItem(jobStorage)) jobStatus("有一个等待下载的打包任务。", "继续下载");
 
 function copyText() {
   navigator.clipboard.writeText(resultData?.post?.content || resultData?.post?.title || "");
@@ -319,7 +389,7 @@ resultBody.addEventListener("click", (event) => {
   if (action === "copy") copyText();
   else if (action === "toggle-all") toggleAll();
   else if (action === "download-selected") downloadSelected();
-  else if (action === "download-zip") downloadZip(button);
+  else if (action === "download-zip") createZip(button);
 });
 
 resultBody.addEventListener("change", (event) => {

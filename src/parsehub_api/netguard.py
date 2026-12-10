@@ -1,156 +1,28 @@
-"""Outbound-request SSRF guard.
+"""Translate core outbound policy failures to the public HTTP error contract."""
 
-The gateway and the packaging job both fetch attacker-influenced URLs. A plain
-"resolve, check the IP is public, then let httpx connect by hostname" leaves a
-DNS-rebinding window: httpx re-resolves the hostname at connect time, so the IP
-that was validated is not necessarily the IP that gets connected to.
-
-``guarded_client`` closes that window at the socket layer. Its httpcore network
-backend resolves the host, rejects the request unless *every* resolved address
-is globally routable, and connects to the validated IP literal — while TLS is
-still negotiated against the original hostname (SNI + certificate verification
-happen in a separate ``start_tls`` step), so certificates validate correctly.
-
-When an outbound proxy is configured the connection goes to the trusted proxy
-(which performs its own resolution), so pinning is neither possible nor needed;
-``guarded_client`` returns a plain client in that case. ``allow_private`` (dev
-only) disables the guard entirely.
-
-``open_stream`` additionally pre-validates each redirect hop so callers get a
-friendly ``MEDIA_URL_REJECTED`` instead of an opaque connection error for the
-common case, and follows redirects manually so every hop is re-checked.
-"""
-
-from __future__ import annotations
-
-import asyncio
-import ipaddress
-import socket
-from collections.abc import Iterable
-from urllib.parse import urljoin, urlsplit
-
-import httpcore
 import httpx
+
+from parsehub.utils import netguard
 
 from .errors import APIError
 
-MAX_REDIRECTS = 6
-_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
-
-
-class BlockedAddressError(Exception):
-    """Raised inside the network backend when a host resolves to a non-public address."""
-
-
-async def _resolve_public_addresses(hostname: str, port: int | None, scheme: str) -> list[str]:
-    try:
-        infos = await asyncio.to_thread(
-            socket.getaddrinfo,
-            hostname,
-            port or (443 if scheme == "https" else 80),
-            type=socket.SOCK_STREAM,
-        )
-    except socket.gaierror as exc:
-        raise APIError(502, "MEDIA_DNS_FAILED", "媒体域名解析失败", retryable=True) from exc
-    addresses: list[str] = []
-    for info in infos:
-        address = str(info[4][0])
-        if not ipaddress.ip_address(address).is_global:
-            raise APIError(400, "MEDIA_URL_REJECTED", "媒体地址不符合安全策略")
-        addresses.append(address)
-    if not addresses:
-        raise APIError(502, "MEDIA_DNS_FAILED", "媒体域名解析失败", retryable=True)
-    return addresses
-
-
-class _PinningBackend(httpcore.AnyIOBackend):
-    """Resolves + validates the host, then connects to the first public IP literal.
-
-    TLS (SNI + cert verification) is applied afterwards by httpcore against the
-    original hostname, so pinning the socket to an IP does not weaken TLS.
-    """
-
-    async def connect_tcp(
-        self,
-        host: str,
-        port: int,
-        timeout: float | None = None,
-        local_address: str | None = None,
-        socket_options: Iterable[object] | None = None,
-    ) -> httpcore.AsyncNetworkStream:
-        try:
-            addresses = await _resolve_public_addresses(host, port, "https" if port == 443 else "http")
-        except APIError as exc:
-            raise BlockedAddressError(host) from exc
-        return await super().connect_tcp(
-            addresses[0],
-            port,
-            timeout=timeout,
-            local_address=local_address,
-            socket_options=socket_options,  # type: ignore[arg-type]
-        )
+guarded_client = netguard.guarded_client
 
 
 async def validate_public_url(url: str, *, allow_private: bool = False) -> None:
-    """Reject non-http(s) schemes, embedded credentials, and private/loopback hosts."""
-    parsed = urlsplit(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
-        raise APIError(400, "MEDIA_URL_REJECTED", "媒体地址不符合安全策略")
-    if allow_private:
-        return
-    await _resolve_public_addresses(parsed.hostname, parsed.port, parsed.scheme)
-
-
-def guarded_client(*, timeout: int, proxy: str | None = None, allow_private: bool = False) -> httpx.AsyncClient:
-    """Build an httpx client whose direct connections are pinned to validated public IPs.
-
-    With a proxy set (trusted egress) or allow_private (dev), returns a plain client.
-    """
-    if proxy or allow_private:
-        return httpx.AsyncClient(timeout=timeout, follow_redirects=False, proxy=proxy)
-    transport = httpx.AsyncHTTPTransport(retries=0)
-    transport._pool._network_backend = _PinningBackend()
-    return httpx.AsyncClient(transport=transport, timeout=timeout, follow_redirects=False)
+    try:
+        await netguard.validate_public_url(url, allow_private=allow_private)
+    except netguard.OutboundError as exc:
+        raise APIError(exc.status_code, exc.code, str(exc), retryable=exc.retryable) from exc
 
 
 async def open_stream(
-    client: httpx.AsyncClient,
-    method: str,
-    url: str,
-    *,
-    headers: dict[str, str],
-    allow_private: bool = False,
+    client: httpx.AsyncClient, method: str, url: str, *, headers: dict[str, str], allow_private: bool = False
 ) -> httpx.Response:
-    """Open a streaming response, validating and IP-pinning every redirect hop.
-
-    The returned response is still open — the caller owns closing it. Enforcement
-    happens in the client's pinning backend; the per-hop pre-check here only
-    produces a friendlier error for the common (non-rebinding) case.
-    """
-    current_url = url
-    for _ in range(MAX_REDIRECTS):
-        await validate_public_url(current_url, allow_private=allow_private)
-        request = client.build_request(method, current_url, headers=headers)
-        try:
-            response = await client.send(request, stream=True)
-        except httpx.ConnectError as exc:
-            if _is_blocked_address(exc):
-                raise APIError(400, "MEDIA_URL_REJECTED", "媒体地址不符合安全策略") from exc
-            raise
-        if response.status_code not in _REDIRECT_STATUSES:
-            return response
-        location = response.headers.get("location")
-        await response.aclose()
-        if not location:
-            raise APIError(502, "MEDIA_UPSTREAM_FAILED", "媒体重定向缺少目标地址")
-        current_url = urljoin(current_url, location)
-    raise APIError(502, "MEDIA_REDIRECT_LIMIT", "媒体重定向次数过多")
-
-
-def _is_blocked_address(exc: BaseException) -> bool:
-    seen: BaseException | None = exc
-    while seen is not None:
-        if isinstance(seen, BlockedAddressError):
-            return True
-        seen = seen.__cause__ or seen.__context__
-    return False
+    try:
+        response: httpx.Response = await netguard.open_stream(
+            client, method, url, headers=headers, allow_private=allow_private
+        )
+        return response
+    except netguard.OutboundError as exc:
+        raise APIError(exc.status_code, exc.code, str(exc), retryable=exc.retryable) from exc

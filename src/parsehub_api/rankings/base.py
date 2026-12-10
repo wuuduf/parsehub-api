@@ -64,7 +64,7 @@ async def fetch_json(
         request_headers.update(headers)
     if cookie:
         request_headers["Cookie"] = cookie
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, proxy=proxy) as client:
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=not (cookie or headers), proxy=proxy) as client:
         response = await client.get(url, headers=request_headers)
         response.raise_for_status()
         return response.json()

@@ -1,6 +1,6 @@
 # 前端静态资源说明
 
-用户页面（`/`）与管理台（`/admin`）都是独立静态资源，由 `parsehub_api` 以严格
+发现页（`/`）、解析页（`/parse`）与管理台（`/admin`）都是独立静态资源，由 `parsehub_api` 以严格
 CSP（禁止内联脚本与第三方源）交付。`web.py` / `admin.py` 只负责把对应 HTML 读出来返回，
 其余资源通过 `/static` 挂载。
 
@@ -40,3 +40,7 @@ CSP（禁止内联脚本与第三方源）交付。`web.py` / `admin.py` 只负�
 2. 用新的 `dist/index.js` 覆盖 `liquidglass.js`
 3. 重新应用上述补丁（如上游尚未修复）
 4. 更新本文件的版本号，并在浏览器里验证两个页面的玻璃渲染与降级路径
+
+## 同源接口文档
+
+`api-docs/` 中的 Swagger UI 来自 npm 的 `swagger-ui-dist@5.36.0`，ReDoc 来自 `redoc@2.5.4`。运行时只加载本站静态路径，验证器关闭。许可证、NOTICE 和 bundle 第三方许可随文件一并分发。

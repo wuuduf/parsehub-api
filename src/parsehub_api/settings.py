@@ -52,6 +52,11 @@ class Settings:
     job_max_files: int = 50
     job_max_bytes: int = 2 * 1024 * 1024 * 1024
     job_max_concurrent: int = 2
+    job_dir: str | None = None
+    job_disk_budget: int = 10 * 1024**3
+    job_max_pending: int = 32
+    platform_concurrency: int = 2
+    queue_timeout: int = 10
     daily_quota: int = 1000
     circuit_failures: int = 5
     circuit_cooldown: int = 60
@@ -59,7 +64,7 @@ class Settings:
     showcase_refresh_interval: int = 900
     showcase_item_limit: int = 12
     youtube_api_key: str | None = None
-    youtube_region: str = "US"
+    youtube_region: str = ""
     redis_url: str | None = None
     s3_bucket: str | None = None
     s3_endpoint: str | None = None
@@ -90,6 +95,11 @@ class Settings:
             job_max_files=_positive_int("PARSEHUB_JOB_MAX_FILES", 50),
             job_max_bytes=_positive_int("PARSEHUB_JOB_MAX_BYTES", 2 * 1024 * 1024 * 1024),
             job_max_concurrent=_positive_int("PARSEHUB_JOB_MAX_CONCURRENT", 2),
+            job_dir=os.getenv("PARSEHUB_JOB_DIR") or None,
+            job_disk_budget=_positive_int("PARSEHUB_JOB_DISK_BUDGET", 10 * 1024**3),
+            job_max_pending=_positive_int("PARSEHUB_JOB_MAX_PENDING", 32),
+            platform_concurrency=_positive_int("PARSEHUB_PLATFORM_CONCURRENCY", 2),
+            queue_timeout=_positive_int("PARSEHUB_QUEUE_TIMEOUT", 10),
             daily_quota=_positive_int("PARSEHUB_DAILY_QUOTA", 1000),
             circuit_failures=_positive_int("PARSEHUB_CIRCUIT_FAILURES", 5),
             circuit_cooldown=_positive_int("PARSEHUB_CIRCUIT_COOLDOWN", 60),
@@ -97,7 +107,7 @@ class Settings:
             showcase_refresh_interval=_positive_int("PARSEHUB_SHOWCASE_REFRESH_INTERVAL", 900),
             showcase_item_limit=_positive_int("PARSEHUB_SHOWCASE_ITEM_LIMIT", 12),
             youtube_api_key=os.getenv("PARSEHUB_YOUTUBE_API_KEY") or None,
-            youtube_region=os.getenv("PARSEHUB_YOUTUBE_REGION", "US"),
+            youtube_region=os.getenv("PARSEHUB_YOUTUBE_REGION", ""),
             redis_url=os.getenv("PARSEHUB_REDIS_URL") or None,
             s3_bucket=os.getenv("PARSEHUB_S3_BUCKET") or None,
             s3_endpoint=os.getenv("PARSEHUB_S3_ENDPOINT") or None,

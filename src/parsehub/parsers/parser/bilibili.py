@@ -27,6 +27,7 @@ from ..base.ytdlp import YtParser, YtVideoParseResult
 class BiliParse(BaseParser):
     __platform__ = Platform.BILIBILI
     __supported_type__ = ["视频", "动态"]
+    __hosts__ = ("bilibili.com", "b23.tv", "bili2233.cn")
     __match__ = r"^(http(s)?://)?((((w){3}.|(m).|(t).)?bilibili\.com)/(video|opus|\b\d{18,19}\b)|b23.tv|bili2233.cn).*"
     __reserved_parameters__ = ["p"]
     __redirect_keywords__ = ["b23.tv", "bili2233.cn"]

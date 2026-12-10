@@ -240,7 +240,7 @@ class ZhihuAPI:
         x_zse_96 = get_x_zse_96(url, query, self.d_c0)
         headers = self.get_headers(x_zse_96)
 
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(proxy=self.proxy) as client:
             r = await client.get(url, headers=headers, params=query, cookies=self.cookie)
             return dict(r.json())
 
@@ -256,7 +256,7 @@ class ZhihuAPI:
         x_zse_96 = get_x_zse_96(url, query, self.d_c0)
         headers = self.get_headers(x_zse_96)
 
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(proxy=self.proxy) as client:
             r = await client.get(url, headers=headers, params=query, cookies=self.cookie)
             return dict(r.json())
 
@@ -269,7 +269,7 @@ class ZhihuAPI:
         x_zse_96 = get_x_zse_96(url, query, self.d_c0)
         headers = self.get_headers(x_zse_96)
 
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(proxy=self.proxy) as client:
             r = await client.get(url, headers=headers, params=query, cookies=self.cookie)
             return dict(r.json())
 
@@ -279,7 +279,7 @@ class ZhihuAPI:
         x_zse_96 = get_x_zse_96(url, query, self.d_c0)
         headers = self.get_headers(x_zse_96)
 
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(proxy=self.proxy) as client:
             r = await client.get(url, headers=headers, params=query, cookies=self.cookie)
             return dict(r.json())
 
@@ -289,7 +289,7 @@ class ZhihuAPI:
         x_zse_96 = get_x_zse_96(url, query, self.d_c0)
         headers = self.get_headers(x_zse_96)
 
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(proxy=self.proxy) as client:
             r = await client.get(url, headers=headers, params=query, cookies=self.cookie)
             return dict(r.json())
 

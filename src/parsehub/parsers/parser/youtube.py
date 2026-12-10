@@ -5,6 +5,7 @@ from ..base.ytdlp import YtParser, YtVideoParseResult
 class YtbParse(YtParser):
     __platform__ = Platform.YOUTUBE
     __supported_type__ = ["视频", "音乐"]
+    __hosts__ = ("youtube.com", "youtu.be")
     __match__ = r"^(http(s)?://).*youtu(be|.be)?(\.com)?/(?!(live|post))(?!@).+"
     __redirect_keywords__ = ["m.youtube.com"]
     __reserved_parameters__ = ["v", "list", "index"]

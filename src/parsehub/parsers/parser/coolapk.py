@@ -21,6 +21,7 @@ from ..base.base import BaseParser
 class CoolapkParser(BaseParser):
     __platform__ = Platform.COOLAPK
     __supported_type__ = ["图文"]
+    __hosts__ = ("coolapk.com",)
     __match__ = r"^(http(s)?://)www.coolapk.com/(feed|picture)/.*"
     __after_clean_parameters__ = ["shareKey", "s"]
 

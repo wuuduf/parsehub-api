@@ -17,6 +17,7 @@ from ..base.base import BaseParser
 class WeiboParser(BaseParser):
     __platform__ = Platform.WEIBO
     __supported_type__ = ["视频", "图文"]
+    __hosts__ = ("weibo.cn", "weibo.com")
     __match__ = r"^(http(s)?://)((m\.|video\.|)weibo\.(com|cn)/(?!(u/)).+|mapp\.api\.weibo\.cn/fx/.+)"
     __reserved_parameters__ = ["fid"]
 

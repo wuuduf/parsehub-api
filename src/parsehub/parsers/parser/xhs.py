@@ -1,5 +1,8 @@
+import asyncio
 import re
+from pathlib import PurePosixPath
 from typing import Union
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -20,6 +23,7 @@ from ..base import BaseParser
 class XHSParser(BaseParser):
     __platform__ = Platform.XHS
     __supported_type__ = ["视频", "图文"]
+    __hosts__ = ("xiaohongshu.com", "xhslink.com")
     __match__ = r"^(http(s)?://)?.+(xiaohongshu|xhslink).com/.+"
     __redirect_keywords__ = ["xhslink", "item"]
     __after_clean_parameters__ = ["xsec_token"]
@@ -43,20 +47,9 @@ class XHSParser(BaseParser):
                 )
             case XHSPostType.IMAGE:
                 media_list = result.media or []
-                photos: list[ImageRef | LivePhotoRef] = []
-                for i in media_list:
-                    if i.type == XHSMediaType.LIVE_PHOTO:
-                        photos.append(
-                            LivePhotoRef(url=i.thumb_url or "", video_url=i.url, width=i.width, height=i.height)
-                        )
-                    else:
-                        # 小红书图片格式: "png" | "webp" | "jpeg" | "heic" | "avif"
-                        ext = await self.get_ext_by_url(i.url)
-                        if ext not in ["png", "webp", "jpeg", "heic", "avif"]:
-                            ext = "jpeg"
-                        photos.append(
-                            ImageRef(url=i.url, ext=ext, thumb_url=i.thumb_url, width=i.width, height=i.height)
-                        )
+                async with httpx.AsyncClient(proxy=self.proxy) as client:
+                    slots = asyncio.Semaphore(4)
+                    photos = await asyncio.gather(*(self._photo(item, client, slots) for item in media_list))
 
                 return ImageParseResult(
                     photo=photos,
@@ -66,20 +59,27 @@ class XHSParser(BaseParser):
             case _:
                 raise ParseError("不支持的类型")
 
-    async def get_ext_by_url(self, url: str) -> str:
-        async with httpx.AsyncClient(proxy=self.proxy) as client:
-            try:
-                response = await client.head(url, follow_redirects=True)
-            except Exception:
-                return ""
-
-            if content_type := response.headers.get("content-type"):
-                media_type = content_type.split(";")[0].strip()
-                if "/" in media_type:
-                    extension = media_type.split("/")[-1]
-                    return str(extension)
-
-            return ""
+    async def _photo(
+        self, item: XHSMedia, client: httpx.AsyncClient, slots: asyncio.Semaphore
+    ) -> ImageRef | LivePhotoRef:
+        if item.type == XHSMediaType.LIVE_PHOTO:
+            return LivePhotoRef(url=item.thumb_url or "", video_url=item.url, width=item.width, height=item.height)
+        known = {"png", "webp", "jpeg", "jpg", "heic", "avif"}
+        ext = PurePosixPath(urlsplit(item.url).path).suffix.lower().lstrip(".")
+        if ext not in known:
+            async with slots:
+                try:
+                    response = await client.head(item.url, follow_redirects=True)
+                    ext = response.headers.get("content-type", "").split(";")[0].removeprefix("image/")
+                except httpx.HTTPError:
+                    ext = ""
+        return ImageRef(
+            url=item.url,
+            ext=ext if ext in known else "jpeg",
+            thumb_url=item.thumb_url,
+            width=item.width,
+            height=item.height,
+        )
 
     @staticmethod
     def hashtag_handler(desc: str | None) -> str:

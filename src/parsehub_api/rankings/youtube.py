@@ -67,9 +67,6 @@ def parse(payload: Any, limit: int) -> list[RankItem]:
 async def fetch(ctx: FetchContext) -> list[RankItem]:
     if not ctx.youtube_api_key:
         raise YouTubeNotConfigured("PARSEHUB_YOUTUBE_API_KEY 未配置")
-    url = (
-        f"{API_URL}?part=snippet&chart=mostPopular"
-        f"&maxResults={min(ctx.limit, 50)}&regionCode={ctx.youtube_region}&key={ctx.youtube_api_key}"
-    )
-    payload = await fetch_json(url, proxy=ctx.proxy)
+    url = f"{API_URL}?part=snippet&chart=mostPopular&maxResults={min(ctx.limit, 50)}&regionCode={ctx.youtube_region}"
+    payload = await fetch_json(url, proxy=ctx.proxy, headers={"X-Goog-Api-Key": ctx.youtube_api_key})
     return parse(payload, ctx.limit)

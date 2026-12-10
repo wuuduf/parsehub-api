@@ -22,7 +22,7 @@ class RedisTTLCache:
         return json.loads(value) if value else None
 
     async def set(self, key: str, value: Any) -> None:
-        await self.redis.setex(f"parsehub:cache:{key}", self.ttl, json.dumps(value, ensure_ascii=False))
+        await self.redis.set(f"parsehub:cache:{key}", json.dumps(value, ensure_ascii=False), ex=self.ttl)
 
     async def clear(self) -> None:
         keys = [key async for key in self.redis.scan_iter("parsehub:cache:*")]
@@ -38,8 +38,19 @@ class RedisMediaTokenStore:
 
     async def issue(self, target: MediaTarget) -> tuple[str, int]:
         token, token_id, expires = issue_token(self.secret, self.ttl)
-        await self.redis.setex(f"parsehub:media:{token_id}", self.ttl, dump_target(target))
+        await self.redis.set(f"parsehub:media:{token_id}", dump_target(target), ex=self.ttl)
         return token, expires
+
+    async def issue_many(self, targets: list[MediaTarget]) -> list[str]:
+        tokens = []
+        async with self.redis.pipeline(transaction=False) as pipe:
+            for target in targets:
+                token, token_id, _ = issue_token(self.secret, self.ttl)
+                pipe.set(f"parsehub:media:{token_id}", dump_target(target), ex=self.ttl)
+                tokens.append(token)
+            if tokens:
+                await pipe.execute()
+        return tokens
 
     async def resolve(self, token: str) -> MediaTarget:
         token_id = verify_token(self.secret, token)

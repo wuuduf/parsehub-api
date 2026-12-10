@@ -17,9 +17,9 @@ PARSEHUB_ADMIN_DB_PATH=./data/parsehub-admin.db
 ## 平台凭据
 
 - 支持为每个平台保存 Cookie 和解析代理。
-- Cookie 使用由 `PARSEHUB_TOKEN_SECRET` 派生的 Fernet 密钥加密后存入 SQLite。
-- 列表只显示“是否已配置”，不会回显 Cookie 明文。
-- Cookie 留空并保存会保留原 Cookie，可单独修改代理；“清除配置”会同时删除 Cookie 和代理。
+- Cookie 和代理均使用由 `PARSEHUB_TOKEN_SECRET` 派生的 Fernet 密钥加密后存入 SQLite。
+- 列表显示 Cookie 配置状态和代理的协议、主机与端口。代理口令和 Cookie 内容只写入。
+- 编辑时将 Cookie 或代理留空会保留该项。勾选“移除已保存的代理”可单独删除代理。“清除配置”同时删除 Cookie 和代理。
 - 解析请求会在运行时读取对应平台配置，不需要重启 API。
 - 更换 `PARSEHUB_TOKEN_SECRET` 后旧 Cookie 无法解密，已生成的动态 API Key 摘要也无法再匹配；应重新录入 Cookie 并重新生成 Key。
 
@@ -33,4 +33,4 @@ PARSEHUB_ADMIN_DB_PATH=./data/parsehub-admin.db
 
 ## 数据持久化
 
-Compose 使用 `admin-data` 卷挂载 `/data`。备份时保存 SQLite 文件和对应的 `PARSEHUB_TOKEN_SECRET`；缺少后者无法恢复 Cookie 明文。
+Compose 使用 `admin-data` 卷挂载 `/data`。用迁移脚本保存管理数据库一致性快照与原密钥。具体命令见 [VPS 部署指南](VPS_DEPLOY.md)。

@@ -212,7 +212,9 @@ function openCredential(row) {
   $("credentialTitle").textContent = `${row.name} 设置`;
   $("cookie").value = "";
   $("cookie").disabled = !policy.supported;
-  $("proxy").value = row.proxy || "";
+  $("proxy").value = "";
+  $("proxy").placeholder = row.proxy ? `已配置 ${row.proxy}，留空保留` : "输入代理地址";
+  $("removeProxy").checked = false;
   const required = policy.required.length ? `<b>必需字段：</b>${esc(policy.required.join(", "))}<br>` : "";
   const recommended = policy.recommended.length ? `<b>推荐字段：</b>${esc(policy.recommended.join(", "))}<br>` : "";
   $("cookieHint").innerHTML = required + recommended + esc(policy.note);
@@ -222,7 +224,7 @@ function openCredential(row) {
 async function saveCredential() {
   const platform = $("platformId").value;
   const cookie = $("cookie").disabled ? null : ($("cookie").value || null);
-  const proxy = $("proxy").value || null;
+  const proxy = $("removeProxy").checked ? null : ($("proxy").value.trim() || undefined);
   try {
     const result = await api(`/api/admin/credentials/${platform}`, { method: "PUT", body: JSON.stringify({ cookie, proxy }) });
     credentialDialog.close();
@@ -315,8 +317,8 @@ $("refreshShowcaseBtn").addEventListener("click", async () => {
   btn.disabled = true;
   btn.textContent = "刷新中…";
   try {
-    await api("/api/admin/showcase/refresh", { method: "POST" });
-    toast("已刷新");
+    const result = await api("/api/admin/showcase/refresh", { method: "POST" });
+    toast(result.refreshed ? "已刷新" : "榜单正在刷新");
     loadShowcase();
   } catch (error) {
     toast(error.message);

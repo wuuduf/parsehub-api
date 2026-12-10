@@ -1,8 +1,7 @@
 name: CI
 
 on:
-  push:
-    branches: [master, main]
+  workflow_call:
   pull_request:
   workflow_dispatch:
 
@@ -12,6 +11,12 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      PARSEHUB_SHOWCASE_ENABLED: "false"
+      PARSEHUB_TEST_REDIS: "1"
+      PARSEHUB_TEST_BROWSER: "1"
+      PARSEHUB_TEST_MIGRATION: "1"
+      PARSEHUB_ADMIN_DB_PATH: ":memory:"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
@@ -19,15 +24,17 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Install dependencies
-        run: uv sync --extra api --group dev --locked
+        run: uv sync --extra api --extra object-storage --group dev --locked
       - name: Ruff (lint)
-        run: uv run ruff check .
+        run: uv run --no-sync ruff check .
       - name: Ruff (format)
-        run: uv run ruff format --check .
+        run: uv run --no-sync ruff format --check .
       - name: Mypy
-        run: uv run mypy .
+        run: uv run --no-sync mypy .
+      - name: Install browser test driver
+        run: npm install --prefix "$RUNNER_TEMP/browser" --no-save --ignore-scripts playwright-core@1.62.1
       - name: Tests
-        run: uv run pytest -q
+        run: NODE_PATH="$RUNNER_TEMP/browser/node_modules" uv run --no-sync pytest -q
       - name: Build Python artifacts
         run: uv build
 
@@ -38,4 +45,5 @@ jobs:
       - name: Validate production Compose
         run: |
           cp .env.example .env
+          docker compose config --quiet
           docker compose -f compose.prod.yaml config --quiet

@@ -33,7 +33,7 @@
   </section>
 
   <section class="composer glass-panel shell" id="glassComposer">
-    <textarea id="input" placeholder="粘贴作品链接或完整分享文案…" spellcheck="false"></textarea>
+    <textarea id="input" aria-label="作品链接或分享文案" placeholder="粘贴作品链接或完整分享文案…" spellcheck="false"></textarea>
     <div class="actions">
       <span class="hint">⌘ / Ctrl + Enter 快速解析 · Cookie 与代理由服务端统一管理</span>
       <button class="btn primary" id="parseBtn" type="button"><span>开始解析</span></button>
@@ -42,6 +42,7 @@
 </div>
 
 <main class="page-flow">
+  <section class="shell glass-card card-pad" id="jobPanel" hidden aria-label="打包下载"><span role="status" id="jobMessage"></span> <button id="resumeJob" class="btn small" type="button" hidden>继续下载</button></section>
   <section id="result" class="result shell" hidden>
     <div id="resultBody"></div>
   </section>

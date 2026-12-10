@@ -2,13 +2,24 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections import Counter
+from collections import defaultdict
+from dataclasses import dataclass, field
+
+_BOUNDS = (0.1, 0.5, 1, 5, 15, 30, 60)
+
+
+@dataclass
+class _Histogram:
+    buckets: list[int] = field(default_factory=lambda: [0] * len(_BOUNDS))
+    count: int = 0
+    total: float = 0
 
 
 class Metrics:
     def __init__(self) -> None:
+        self._histograms: dict[str, dict[str, _Histogram]] = defaultdict(lambda: defaultdict(_Histogram))
         self.started_at = time.time()
-        self._counters: Counter[tuple[str, tuple[tuple[str, str], ...]]] = Counter()
+        self._counters: dict[tuple[str, tuple[tuple[str, str], ...]], float] = defaultdict(float)
         self._lock = asyncio.Lock()
 
     async def increment(self, name: str, **labels: str) -> None:
@@ -16,9 +27,27 @@ class Metrics:
         async with self._lock:
             self._counters[key] += 1
 
+    async def observe(self, name: str, seconds: float, platform: str) -> None:
+        async with self._lock:
+            sample = self._histograms[name][platform]
+            sample.count += 1
+            sample.total += seconds
+            for index, bound in enumerate(_BOUNDS):
+                if seconds <= bound:
+                    sample.buckets[index] += 1
+
     async def render(self) -> str:
         lines = [f"parsehub_uptime_seconds {int(time.time() - self.started_at)}"]
         async with self._lock:
+            for name, platforms in sorted(self._histograms.items()):
+                lines.append(f"# TYPE parsehub_{name} histogram")
+                for platform, sample in sorted(platforms.items()):
+                    label = f'platform="{_escape(platform)}"'
+                    for bound, count in zip(_BOUNDS, sample.buckets, strict=True):
+                        lines.append(f'parsehub_{name}_bucket{{{label},le="{bound}"}} {count}')
+                    lines.append(f'parsehub_{name}_bucket{{{label},le="+Inf"}} {sample.count}')
+                    lines.append(f"parsehub_{name}_count{{{label}}} {sample.count}")
+                    lines.append(f"parsehub_{name}_sum{{{label}}} {sample.total}")
             for (name, labels), value in sorted(self._counters.items()):
                 label_text = ",".join(f'{key}="{_escape(item)}"' for key, item in labels)
                 suffix = f"{{{label_text}}}" if label_text else ""

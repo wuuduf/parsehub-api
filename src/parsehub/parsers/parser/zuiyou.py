@@ -6,6 +6,7 @@ from ..base.base import BaseParser
 class ZuiYouParser(BaseParser):
     __platform__ = Platform.ZUIYOU
     __supported_type__ = ["视频", "图文"]
+    __hosts__ = ("xiaochuankeji.cn",)
     __match__ = r"^(http(s)?://)share.xiaochuankeji.cn/hybrid/share/post\?pid=\d+"
     __reserved_parameters__ = ["pid"]
 

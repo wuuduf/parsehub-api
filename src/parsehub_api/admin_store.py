@@ -10,6 +10,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -144,17 +145,20 @@ class AdminStore:
                 "platform": item["id"],
                 "name": item["name"],
                 "cookie_configured": bool(rows.get(item["id"]) and rows[item["id"]]["cookie_ciphertext"]),
-                "proxy": rows[item["id"]]["proxy"] if rows.get(item["id"]) else None,
+                "proxy": self._proxy_display(rows[item["id"]]["proxy"]) if rows.get(item["id"]) else None,
                 "updated_at": rows[item["id"]]["updated_at"] if rows.get(item["id"]) else None,
                 "cookie_policy": get_cookie_policy(item["id"]).public(),
             }
             for item in platforms
         ]
 
-    def set_credential(self, platform: str, cookie: str | None, proxy: str | None) -> None:
-        with self._db_lock:
+    def set_credential(
+        self, platform: str, cookie: str | None, proxy: str | None, *, preserve_proxy: bool = False
+    ) -> None:
+        with self._db_lock, self._connection:
+            self._connection.execute("BEGIN IMMEDIATE")
             current = self._connection.execute(
-                "SELECT cookie_ciphertext FROM platform_credentials WHERE platform = ?", (platform,)
+                "SELECT cookie_ciphertext, proxy FROM platform_credentials WHERE platform = ?", (platform,)
             ).fetchone()
             encrypted = (
                 self._fernet.encrypt(cookie.encode()).decode()
@@ -166,9 +170,34 @@ class AdminStore:
                 VALUES (?, ?, ?, ?)
                 ON CONFLICT(platform) DO UPDATE SET cookie_ciphertext=excluded.cookie_ciphertext,
                 proxy=excluded.proxy, updated_at=excluded.updated_at""",
-                (platform, encrypted, proxy.strip() if proxy else None, int(time.time())),
+                (
+                    platform,
+                    encrypted,
+                    current["proxy"] if preserve_proxy and current else self._encrypt_proxy(proxy),
+                    int(time.time()),
+                ),
             )
             self._connection.commit()
+
+    def _encrypt_proxy(self, value: str | None) -> str | None:
+        return "fernet:" + self._fernet.encrypt(value.strip().encode()).decode() if value else None
+
+    def _decrypt_proxy(self, value: str | None) -> str | None:
+        return self._fernet.decrypt(value.removeprefix("fernet:").encode()).decode() if value else None
+
+    def _proxy_display(self, value: str | None) -> str | None:
+        if not value:
+            return None
+        try:
+            parsed = urlsplit(self._decrypt_proxy(value) or "")
+            host = parsed.hostname
+            if parsed.scheme not in {"http", "https", "socks5", "socks5h"} or not host:
+                return "已配置"
+            if ":" in host:
+                host = f"[{host}]"
+            return f"{parsed.scheme}://{host}" + (f":{parsed.port}" if parsed.port else "")
+        except (ValueError, InvalidToken):
+            return "已配置"
 
     def clear_credential(self, platform: str) -> None:
         with self._db_lock:
@@ -189,7 +218,7 @@ class AdminStore:
                 cookie = self._fernet.decrypt(row["cookie_ciphertext"].encode()).decode()
             except InvalidToken:
                 cookie = None
-        return PlatformCredential(platform, cookie, row["proxy"], row["updated_at"])
+        return PlatformCredential(platform, cookie, self._decrypt_proxy(row["proxy"]), row["updated_at"])
 
     def get_showcase_config(self, platforms: list[str], default_limit: int = 12) -> dict[str, dict]:
         """Merge stored showcase config over defaults (all platforms enabled by default)."""
@@ -224,7 +253,7 @@ class AdminStore:
             ).fetchone()
             base_enabled = current["enabled"] if current else 1
             base_position = current["position"] if current else 0
-            base_limit = current["item_limit"] if current else 12
+            base_limit = current["item_limit"] if current else None
             self._connection.execute(
                 """INSERT INTO showcase_config(platform, enabled, position, item_limit)
                 VALUES (?, ?, ?, ?)
@@ -290,4 +319,13 @@ class AdminStore:
             );
             """
             )
-        self._connection.commit()
+            with self._connection:
+                self._connection.execute("BEGIN IMMEDIATE")
+                legacy = self._connection.execute(
+                    "SELECT platform, proxy FROM platform_credentials "
+                    "WHERE proxy IS NOT NULL AND proxy NOT LIKE 'fernet:%'"
+                ).fetchall()
+                self._connection.executemany(
+                    "UPDATE platform_credentials SET proxy=? WHERE platform=?",
+                    [(self._encrypt_proxy(row["proxy"]), row["platform"]) for row in legacy],
+                )

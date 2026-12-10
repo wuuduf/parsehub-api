@@ -20,6 +20,7 @@ from ..base.base import BaseParser
 class TikTokParser(BaseParser):
     __platform__ = Platform.TIKTOK
     __supported_type__ = ["视频", "图文"]
+    __hosts__ = ("tiktok.com",)
     __match__ = r"^(http(s)?://)?.+tiktok.com/(?!share/user|qishui).+"
     __redirect_keywords__ = ["vt.tiktok"]
 
