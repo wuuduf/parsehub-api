@@ -58,6 +58,7 @@ class FakeParseHub:
         if "qualities" in text:
             result.dl = SimpleNamespace(
                 info_json={
+                    "uploader": "示例作者",
                     "formats": [
                         {
                             "format_id": "360",
@@ -96,7 +97,7 @@ class FakeParseHub:
                             "acodec": "none",
                             "height": 1080,
                         },
-                    ]
+                    ],
                 }
             )
         return result
@@ -166,6 +167,7 @@ class APITest(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"]["post"]["author"], "示例作者")
         video = response.json()["data"]["media"][1]
         self.assertEqual([item["label"] for item in video["qualities"]], ["720p", "360p"])
         self.assertEqual(video["qualities"][0]["id"], "720-best")

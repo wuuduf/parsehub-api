@@ -1,0 +1,9 @@
+# Build the S3 test fixture from the checksum-pinned official release binaries.
+FROM scratch AS minio-amd64
+ADD --checksum=sha256:53e2a2cb16c5366ea6fbbc479c19ddb4c6a0948273e752f740fb1fbf27bb817c --chmod=0755 https://github.com/minio/minio/releases/download/RELEASE.2025-04-22T22-12-26Z/minio.linux-amd64.RELEASE.2025-04-22T22-12-26Z /minio
+
+FROM scratch AS minio-arm64
+ADD --checksum=sha256:6c2f3142c94240206123177f4ba1e360daa5d1e0a4962e90757ef4f92c3ab57c --chmod=0755 https://github.com/minio/minio/releases/download/RELEASE.2025-04-22T22-12-26Z/minio.linux-arm64.RELEASE.2025-04-22T22-12-26Z /minio
+
+FROM minio-${TARGETARCH}
+ENTRYPOINT ["/minio"]

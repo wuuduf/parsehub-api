@@ -9,6 +9,8 @@ const keyDialog = $("keyDialog");
 
 let sourceInput = "";
 let resultData = null;
+let resumeParseAfterKey = false;
+let mediaView = "grid";
 
 /* ---------- helpers ---------- */
 
@@ -54,13 +56,16 @@ function openKeyDialog() {
 
 function saveKey() {
   const key = $("apiKey").value.trim();
-  if (!key) { toast("请输入 API Key"); return; }
+  if (!key) { toast("请输入 API Key", keyDialog); return; }
   sessionStorage.removeItem("parsehub_key");
   localStorage.removeItem("parsehub_key");
   ($("remember").checked ? localStorage : sessionStorage).setItem("parsehub_key", key);
   keyDialog.close();
-  toast("API Key 已保存");
-  if (new URLSearchParams(location.search).get("autoparse") === "1" && $("input").value.trim()) parseLink();
+  toast("API Key 已保存", null);
+  if (resumeParseAfterKey) {
+    resumeParseAfterKey = false;
+    parseLink();
+  }
 }
 
 /* ---------- API client ---------- */
@@ -92,7 +97,12 @@ async function parseLink() {
   const button = $("parseBtn");
   if (button.disabled) return;
   const text = $("input").value.trim();
-  if (!text) { $("input").focus(); toast("请粘贴链接或分享文案"); return; }
+  if (!text) { $("input").focus(); toast("请粘贴链接或分享文案", null); return; }
+  if (!getKey()) {
+    resumeParseAfterKey = true;
+    openKeyDialog();
+    return;
+  }
   button.disabled = true;
   button.setAttribute("aria-busy", "true");
   button.textContent = "解析中";
@@ -150,26 +160,29 @@ function mediaCard(media, index) {
 function renderResult(data) {
   const post = data.post;
   const items = data.media || [];
+  const typeName = { unknown: "未知类型", image: "图片", video: "视频", multimedia: "多媒体", richtext: "富文本" }[post.type] || post.type;
   let html = `<article class="post-card glass-panel">
     <div>
-      <div class="platform-tag">${esc(data.platform.name)} · ${esc(post.type)}</div>
-      <h3>${esc(post.title || "未命名内容")}</h3>
-      <div class="post-content">${esc(post.content || "暂无文字内容")}</div>
+      <h2>${esc(post.title || "未命名内容")}</h2>
+      <div class="source-line"><span>${esc(data.platform.name)}</span>${typeName ? `<span>${esc(typeName)}</span>` : ""}${post.author ? `<span>${esc(post.author)}</span>` : ""}</div>
+      ${post.content ? `<div class="post-content">${esc(post.content)}</div>` : ""}
     </div>
     <div class="post-tools">
       <button class="btn small" data-action="copy" type="button">复制文字</button>
       <a class="btn small" href="${safeUrl(post.canonical_url)}" target="_blank" rel="noopener">打开原页</a>
     </div>
-  </article>
-  <div class="media-head">
-    <h3>媒体预览</h3>
-    <span class="hint">${items.length} 个项目</span>
-  </div>`;
+  </article>`;
 
   if (!items.length) {
     html += '<div class="empty glass-card">这个内容没有可下载媒体，可以复制上方文字。</div>';
   } else {
-    html += `<div class="media-grid">${items.map((media, index) => mediaCard(media, index)).join("")}</div>
+    html += `<div class="media-head">
+      <h3>媒体 <small>${items.length}</small></h3>
+      <div class="view-switch" role="group" aria-label="媒体视图">
+        ${[["grid", "网格"], ["list", "列表"]].map(([view, label]) =>
+          `<button type="button" data-view="${view}" aria-pressed="${mediaView === view}">${label}</button>`).join("")}
+      </div>
+    </div><div class="media-grid" data-layout="${mediaView}">${items.map((media, index) => mediaCard(media, index)).join("")}</div>
     <div class="download-bar glass-panel">
       <div><b id="selectedCount">${items.length}</b> 项已选择</div>
       <div class="group">
@@ -223,7 +236,7 @@ function chosenUrl(index) {
 
 async function downloadSelected() {
   const indexes = selectedIndexes();
-  if (!indexes.length) { toast("请先选择媒体"); return; }
+  if (!indexes.length) { toast("请先选择媒体", null); return; }
   for (const [n, index] of indexes.entries()) {
     const media = resultData.media[index];
     const select = resultBody.querySelector(`[data-quality="${index}"]`);
@@ -239,7 +252,7 @@ async function downloadSelected() {
     }
     if (n < indexes.length - 1) await new Promise((resolve) => setTimeout(resolve, 450));
   }
-  toast("已发起下载；浏览器可能询问是否允许多个文件");
+  toast("已发起下载；浏览器可能询问是否允许多个文件", null);
 }
 
 let zipTracking;
@@ -343,14 +356,18 @@ $("resumeJob").addEventListener("click", () => {
 if (sessionStorage.getItem(jobStorage)) jobStatus("有一个等待下载的打包任务。", "继续下载");
 
 function copyText() {
-  return copyTextToClipboard(resultData?.post?.content || resultData?.post?.title || "", "文字已复制");
+  return copyTextToClipboard(resultData?.post?.content || resultData?.post?.title || "", "文字已复制", null);
 }
 
 /* ---------- events ---------- */
 
 $("keyBtn").addEventListener("click", openKeyDialog);
 $("saveKeyBtn").addEventListener("click", saveKey);
-$("cancelKeyBtn").addEventListener("click", () => keyDialog.close());
+keyDialog.addEventListener("cancel", () => { resumeParseAfterKey = false; });
+$("cancelKeyBtn").addEventListener("click", () => {
+  resumeParseAfterKey = false;
+  keyDialog.close();
+});
 $("parseBtn").addEventListener("click", parseLink);
 
 $("input").addEventListener("keydown", (event) => {
@@ -358,6 +375,15 @@ $("input").addEventListener("keydown", (event) => {
 });
 
 resultBody.addEventListener("click", (event) => {
+  const view = event.target.closest("[data-view]");
+  if (view) {
+    mediaView = view.dataset.view;
+    resultBody.querySelector(".media-grid").dataset.layout = mediaView;
+    for (const option of resultBody.querySelectorAll("[data-view]")) {
+      option.setAttribute("aria-pressed", String(option === view));
+    }
+    return;
+  }
   const button = event.target.closest("[data-action]");
   if (!button) return;
   const action = button.dataset.action;
@@ -377,5 +403,4 @@ resultBody.addEventListener("change", (event) => {
 const query = new URLSearchParams(location.search);
 const shared = query.get("input");
 if (shared) $("input").value = shared;
-if (!getKey()) setTimeout(openKeyDialog, 400);
-else if (shared && query.get("autoparse") === "1") setTimeout(parseLink, 250);
+if (shared && query.get("autoparse") === "1") parseLink();

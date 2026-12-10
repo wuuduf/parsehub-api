@@ -3,42 +3,36 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#05060f">
+<meta name="theme-color" content="#18181c">
 <title>ParseHub · 发现热榜</title>
 <link rel="stylesheet" href="/static/theme.css">
 </head>
-<body>
+<body class="discover-page">
 
-<div class="ambient" aria-hidden="true"></div>
 <div id="root">
-
   <header class="topbar glass-panel shell" id="glassHeader">
-    <div class="brand">
-      <div class="mark">P</div>
-      <div>
-        <h1>ParseHub 发现</h1>
-        <small>各平台实时热榜</small>
-      </div>
-    </div>
+    <a class="brand" href="/" aria-label="ParseHub 首页"><span class="mark" aria-hidden="true"></span>ParseHub</a>
+    <nav class="main-nav" aria-label="主导航">
+      <a href="/" aria-current="page">发现</a>
+      <a href="/parse">解析</a>
+    </nav>
     <div class="top-actions">
       <button class="btn icon-btn" id="themeBtn" type="button" aria-label="切换主题"></button>
-      <a class="btn" href="/parse">解析链接</a>
     </div>
   </header>
 
-  <section class="hero shell" style="padding-bottom:10px">
-    <h2>发现 · <span class="grad">各平台热榜</span></h2>
-    <p>点击标题直达原帖，榜单由服务端定时抓取并统一代理封面。</p>
+  <section class="discover-intro shell">
+    <h1>各平台热榜</h1>
+    <p>按平台浏览热门作品，点击标题查看原帖。</p>
   </section>
-
-  <section class="filters shell" id="filters"></section>
+  <div class="filters shell" id="filters" role="group" aria-label="筛选平台"></div>
 </div>
 
 <main class="page-flow">
   <section id="board" class="discover shell">
     <div class="board-empty">正在加载热榜…</div>
   </section>
-  <footer class="foot">ParseHub · 发现页 · 由你的私有服务驱动</footer>
+
 </main>
 
 <div id="toast" class="toast" role="status"></div>

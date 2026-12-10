@@ -3,42 +3,38 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#05060f">
+<meta name="theme-color" content="#18181c">
 <title>ParseHub · 万能链接解析</title>
 <link rel="stylesheet" href="/static/theme.css">
 </head>
-<body>
+<body class="index-page">
 
-<div class="ambient" aria-hidden="true"></div>
 <div id="root">
-
   <header class="topbar glass-panel shell" id="glassHeader">
-    <div class="brand">
-      <div class="mark">P</div>
-      <div>
-        <h1>ParseHub</h1>
-        <small>万能链接解析 · 媒体下载</small>
-      </div>
-    </div>
+    <a class="brand" href="/" aria-label="ParseHub 首页"><span class="mark" aria-hidden="true"></span>ParseHub</a>
+    <nav class="main-nav" aria-label="主导航">
+      <a href="/">发现</a>
+      <a href="/parse" aria-current="page">解析</a>
+    </nav>
     <div class="top-actions">
       <button class="btn icon-btn" id="themeBtn" type="button" aria-label="切换主题"></button>
-      <a class="btn" href="/">发现</a>
-      <button class="btn" id="keyBtn" type="button">API Key</button>
+      <button class="btn key-btn" id="keyBtn" type="button">API Key</button>
     </div>
   </header>
 
-  <section class="hero shell">
-    <h2>粘贴链接，<span class="grad">取回你想保存的内容</span>。</h2>
-    <p>支持 17+ 平台的视频、图文、动图、Live Photo 与富文本文章，解析结果由你的私有 ParseHub 服务生成。</p>
+  <div class="ambient" aria-hidden="true"></div>
+  <section class="parse-intro shell">
+    <h1>解析链接</h1>
+    <p>粘贴作品链接或整段分享文案，提取媒体和文字。</p>
   </section>
-
-  <section class="composer glass-panel shell" id="glassComposer">
-    <textarea id="input" aria-label="作品链接或分享文案" placeholder="粘贴作品链接或完整分享文案…" spellcheck="false"></textarea>
-    <div class="actions">
-      <span class="hint">⌘ / Ctrl + Enter 快速解析 · Cookie 与代理由服务端统一管理</span>
-      <button class="btn primary" id="parseBtn" type="button"><span>开始解析</span></button>
-    </div>
+  <section class="composer glass-panel shell" id="glassComposer" aria-label="输入作品链接">
+    <textarea id="input" rows="2" aria-label="作品链接或分享文案" placeholder="在这里粘贴链接或分享文案…" spellcheck="false"></textarea>
+    <button class="btn primary" id="parseBtn" type="button">开始解析</button>
   </section>
+  <div class="composer-notes shell">
+    <span>支持小红书、抖音、Bilibili、YouTube 等平台</span>
+    <span class="shortcut"><kbd>⌘</kbd> / <kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
+  </div>
 </div>
 
 <main class="page-flow">
@@ -46,11 +42,11 @@
   <section id="result" class="result shell" hidden>
     <div id="resultBody"></div>
   </section>
-  <footer class="foot">ParseHub · 液态玻璃界面 · 由你的私有服务驱动</footer>
+
 </main>
 
-<dialog id="keyDialog">
-  <h3>连接你的 ParseHub</h3>
+<dialog id="keyDialog" aria-labelledby="keyTitle">
+  <h3 id="keyTitle">连接 ParseHub</h3>
   <p class="hint">输入管理员为你生成的 API Key，密钥只保存在当前浏览器中。</p>
   <input id="apiKey" type="password" aria-label="API Key" placeholder="ph_… 或静态 API Key" autocomplete="off">
   <label class="remember"><input id="remember" type="checkbox"> 保存在此设备（使用 localStorage）</label>

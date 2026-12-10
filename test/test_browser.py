@@ -79,6 +79,8 @@ def artifact_bucket(use_s3, monkeypatch):
         "AWS_SESSION_TOKEN": "",
     }.items():
         monkeypatch.setenv(name, value)
+    fixture = Path(__file__).with_name("Dockerfile.minio")
+    image = subprocess.check_output(["docker", "build", "-q", "-"], input=fixture.read_text(), text=True).strip()
     cid = subprocess.check_output(
         [
             "docker",
@@ -90,7 +92,7 @@ def artifact_bucket(use_s3, monkeypatch):
             "MINIO_ROOT_USER",
             "-e",
             "MINIO_ROOT_PASSWORD",
-            "minio/minio:RELEASE.2025-04-22T22-12-26Z",
+            image,
             "server",
             "/data",
         ],
@@ -193,3 +195,14 @@ def test_media_limits_and_encoding_over_http():
                 with pytest.raises(httpx.RemoteProtocolError):
                     list(stream)
             assert 'reason="size_limit"' in client.get("/metrics", headers=AUTH).text
+
+
+@pytest.mark.skipif(os.getenv("PARSEHUB_TEST_BROWSER") != "1", reason="opt-in Chrome integration")
+@pytest.mark.parametrize("scenario", ["admin", "regions", "glass", "compatibility", "video"])
+def test_browser_feedback(scenario, tmp_path):
+    with local_api(app_with(FakeParseHub())) as url:
+        subprocess.run(
+            ["node", str(Path(__file__).with_name("browser-feedback.cjs")), scenario, url, str(tmp_path)],
+            check=True,
+            timeout=90,
+        )

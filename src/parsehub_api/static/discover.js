@@ -14,10 +14,11 @@ const PLATFORM_STYLE = {
   twitter: { color: "#1d9bf0", glyph: "X" },
 };
 
-let sections = [];
+const platformViews = new Map();
 let active = "all";
 let ytRegions = [];
 let ytSelected = null;
+let regionRequest;
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => (
@@ -25,85 +26,133 @@ function esc(value) {
   ));
 }
 
-function safeUrl(value) {
-  return /^https?:\/\//.test(value || "") ? value : "#";
+function urlAttribute(value) {
+  return /^https?:\/\//.test(value || "") ? esc(value) : "#";
 }
 
 function platGlyph(platform) {
-  const s = PLATFORM_STYLE[platform] || { color: "#7c5cff", glyph: "?" };
-  return `<div class="plat-glyph" style="background:${s.color}">${esc(s.glyph)}</div>`;
+  const glyph = PLATFORM_STYLE[platform]?.glyph || "↗";
+  return `<span class="plat-glyph" aria-hidden="true">${esc(glyph)}</span>`;
+}
+
+function avatarCover(url, platform) {
+  return `<img class="face" src="${urlAttribute(url)}" loading="lazy" alt="" data-plat="${esc(platform)}">`;
 }
 
 function coverHtml(item) {
-  const s = PLATFORM_STYLE[item.platform] || { color: "#7c5cff" };
-  // Fallback chain: post cover → author avatar → platform icon.
   if (item.cover) {
-    return `<img src="${safeUrl(item.cover)}" loading="lazy" alt="" data-avatar="${item.avatar ? safeUrl(item.avatar) : ""}" data-plat="${item.platform}">`;
+    return `<img src="${urlAttribute(item.cover)}" loading="lazy" alt="" data-avatar="${esc(item.avatar || "")}" data-plat="${esc(item.platform)}">`;
   }
-  if (item.avatar) {
-    return `<img class="bg" src="${safeUrl(item.avatar)}" alt="" aria-hidden="true"><img class="face" src="${safeUrl(item.avatar)}" loading="lazy" alt="">`;
-  }
-  return platGlyph(item.platform);
+  return item.avatar ? avatarCover(item.avatar, item.platform) : platGlyph(item.platform);
 }
 
-function coverClass(item) {
-  if (item.cover) return "rank-cover";
-  if (item.avatar) return "rank-cover avatar";
-  return "rank-cover icon";
-}
-
-function authorHtml(item) {
-  const s = PLATFORM_STYLE[item.platform] || { color: "#7c5cff", glyph: "?" };
-  const name = item.author ? esc(item.author) : "";
-  const badge = item.avatar
-    ? `<img src="${safeUrl(item.avatar)}" alt="" loading="lazy">`
-    : `<span class="dot" style="background:${s.color}">${esc(s.glyph)}</span>`;
-  if (!name && !item.author) return "";
-  return `<div class="rank-author">${badge}<span>${name || item.label}</span></div>`;
-}
-
-function card(item, label) {
-  const s = PLATFORM_STYLE[item.platform] || { color: "#7c5cff" };
-  return `<article class="rank-card glass-card">
-    <div class="${coverClass(item)}">
-      ${coverHtml(item)}
-      <span class="rank-badge" style="background:${s.color}">${esc(label)}</span>
-      <span class="rank-num">${item.rank}</span>
-    </div>
+function card(item) {
+  const lead = item.rank === 1;
+  return `<article class="rank-card${lead ? " lead" : ""}">
+    <div data-rank="${esc(String(item.rank).padStart(2, "0"))}" aria-hidden="true" class="rank-cover${item.cover ? "" : item.avatar ? " avatar" : " icon"}">${coverHtml(item)}</div>
+    <span class="rank-num" aria-label="第 ${esc(item.rank)} 名">${lead ? "榜首" : esc(String(item.rank).padStart(2, "0"))}</span>
     <div class="rank-body">
-      <a class="rank-title" href="${safeUrl(item.url)}" target="_blank" rel="noopener">${esc(item.title)}</a>
-      ${authorHtml({ ...item, label })}
+      <a class="rank-title" href="${urlAttribute(item.url)}" target="_blank" rel="noopener">${esc(item.title)}</a>
+      ${item.author ? `<div class="rank-author">${esc(item.author)}</div>` : ""}
     </div>
   </article>`;
 }
 
-function render() {
-  const board = $("board");
-  if (!sections.length) {
-    board.innerHTML = '<div class="board-empty glass-card">暂无榜单数据，请稍后刷新。</div>';
-    return;
-  }
-  board.innerHTML = sections.map((section) => {
-    const regionPicker = section.platform === "youtube" && ytRegions.length > 1
-      ? `<select class="region-select" data-yt-region aria-label="选择地区">${ytRegions.map((r) => `<option value="${esc(r.code)}" ${r.code === ytSelected ? "selected" : ""}>${esc(r.label)}</option>`).join("")}</select>`
-      : "";
-    if (!section.items.length) {
-      const note = section.ok ? "暂无内容" : "抓取失败，稍后重试";
-      return `<div class="board-section" data-platform="${esc(section.platform)}"><div class="board-head"><h3>${esc(section.label)}</h3><span class="${section.ok ? "count" : "stale"}">${note}</span>${regionPicker}</div></div>`;
-    }
-    const grid = section.items.map((it) => card({ ...it, platform: section.platform }, section.label)).join("");
-    return `<div class="board-section" data-platform="${esc(section.platform)}">
-      <div class="board-head"><h3>${esc(section.label)}</h3><span class="count">${section.items.length} 条</span>${regionPicker}</div>
-      <div class="rank-grid">${grid}</div>
-    </div>`;
-  }).join("");
+function sectionNote(section) {
+  return section.items.length ? `${section.items.length} 条` : section.ok ? "暂无内容" : "抓取失败，稍后重试";
 }
 
-function renderFilters() {
+function gridHtml(section) {
+  return section.items.map(it => card({ ...it, platform: section.platform })).join("");
+}
+
+function regionOptions() {
+  return ytRegions.map(r => `<option value="${esc(r.code)}"${r.code === ytSelected ? " selected" : ""}>${esc(r.label)}</option>`).join("");
+}
+
+function createView(section) {
+  const chip = document.createElement("button");
+  chip.className = "chip";
+  chip.dataset.p = section.platform;
+  const node = document.createElement("div");
+  node.className = "board-section";
+  node.dataset.platform = section.platform;
+  node.style.setProperty("--platform", PLATFORM_STYLE[section.platform]?.color || "#7865dc");
+  node.innerHTML = `<div class="board-head"><h3 tabindex="-1"></h3><span data-note role="status"></span></div>
+    <div class="rank-grid"></div>`;
+  if (section.platform === "youtube") {
+    node.firstElementChild.insertAdjacentHTML("beforeend",
+      '<select class="region-select" data-yt-region aria-label="选择地区"></select>');
+  }
+  return { chip, node };
+}
+
+// Insert only new or reordered nodes; unchanged platform controls retain focus.
+function placeAfter(previous, node, parent) {
+  const before = previous ? previous.nextElementSibling : parent.firstElementChild;
+  if (node !== before) parent.insertBefore(node, before);
+}
+
+function applySnapshot(data) {
+  const board = $("board");
   const filters = $("filters");
-  const chips = ['<button class="chip" data-p="all">全部</button>']
-    .concat(sections.map((s) => `<button class="chip" data-p="${esc(s.platform)}">${esc(s.label)}</button>`));
-  filters.innerHTML = chips.join("");
+  const focused = document.activeElement || document.body;
+  const focusedPlatform = focused.closest("[data-platform]")?.dataset.platform;
+  const focusedUrl = focused.closest(".rank-title")?.href;
+  const sections = data.sections || [];
+  ytRegions = data.youtube_regions || [];
+  ytSelected = data.youtube_selected || null;
+  let lastChip = filters.querySelector('[data-p="all"]');
+  if (!lastChip) {
+    filters.innerHTML = '<button class="chip" data-p="all">全部</button>';
+    lastChip = filters.firstElementChild;
+  }
+  board.querySelector(".board-empty")?.remove();
+  for (const [platform, view] of platformViews) {
+    if (sections.some(section => section.platform === platform)) continue;
+    view.node.remove();
+    view.chip.remove();
+    platformViews.delete(platform);
+  }
+  let lastSection = null;
+  for (const section of sections) {
+    const view = platformViews.get(section.platform) || createView(section);
+    const { node, chip } = view;
+    platformViews.set(section.platform, view);
+    placeAfter(lastSection, node, board);
+    placeAfter(lastChip, chip, filters);
+    lastSection = node;
+    lastChip = chip;
+    if (chip.textContent !== section.label) {
+      chip.textContent = section.label;
+      node.querySelector("h3").textContent = section.label;
+    }
+    const note = node.querySelector("[data-note]");
+    note.className = section.ok ? "count" : "stale";
+    const summary = sectionNote(section);
+    view.summary = summary;
+    if (note.textContent !== summary) note.textContent = summary;
+    const picker = node.querySelector("[data-yt-region]");
+    if (picker) {
+      picker.innerHTML = regionOptions();
+      picker.hidden = ytRegions.length < 2;
+    }
+    // Media URLs can be reissued even when the ranking itself has not changed.
+    const markup = gridHtml(section);
+    if (view.markup !== markup) {
+      node.querySelector(".rank-grid").innerHTML = markup;
+      view.markup = markup;
+    }
+  }
+  if (!sections.length) board.innerHTML = '<div class="board-empty glass-card"><span>暂无榜单数据，请稍后刷新。</span><a class="btn" href="/parse">去解析链接</a></div>';
+  selectPlatform(platformViews.has(active) ? active : "all");
+  if (focused !== document.activeElement || !focused.isConnected || focused.hidden) {
+    const owner = platformViews.get(focusedPlatform)?.node;
+    const matching = focusedUrl && owner && [...owner.querySelectorAll(".rank-title")].find(a => a.href === focusedUrl);
+    const fallback = owner?.querySelector("[data-yt-region]:not([hidden])") || owner?.querySelector("h3");
+    const original = focused.isConnected && !focused.closest("[hidden]") ? focused : null;
+    (original || matching || fallback || filters.querySelector('[aria-pressed="true"]')).focus({ preventScroll: true });
+  }
 }
 
 function selectPlatform(platform) {
@@ -126,51 +175,63 @@ $("filters").addEventListener("click", (event) => {
 // avatar fallback when a post cover 404s
 $("board").addEventListener("error", (event) => {
   const img = event.target;
-  if (img.tagName !== "IMG" || img.classList.contains("bg") || img.classList.contains("face")) return;
+  if (img.tagName !== "IMG") return;
+  const cover = img.closest(".rank-cover");
+  if (!cover) return;
   const avatar = img.dataset.avatar;
-  const wrap = img.closest(".rank-cover");
-  if (avatar) {
-    wrap.className = "rank-cover avatar";
-    wrap.innerHTML = `<img class="bg" src="${avatar}" alt="" aria-hidden="true"><img class="face" src="${avatar}" alt="">` + wrap.innerHTML.replace(/<img[^>]*>/, "");
-  } else if (wrap) {
-    wrap.className = "rank-cover icon";
-    wrap.innerHTML = platGlyph(img.dataset.plat) + (wrap.querySelector(".rank-badge")?.outerHTML || "") + (wrap.querySelector(".rank-num")?.outerHTML || "");
-  }
+  cover.className = "rank-cover " + (avatar ? "avatar" : "icon");
+  cover.innerHTML = avatar ? avatarCover(avatar, img.dataset.plat) : platGlyph(img.dataset.plat);
 }, true);
 
 $("board").addEventListener("change", (event) => {
   const select = event.target.closest("[data-yt-region]");
-  if (select) load(select.value);
+  if (select) changeRegion(select);
 });
 
-async function load(region) {
+async function fetchBoard(region, signal) {
+  const url = region ? `/api/v1/showcase?yt_region=${encodeURIComponent(region)}` : "/api/v1/showcase";
+  const response = await fetch(url, { signal });
+  const payload = await response.json();
+  if (!payload.ok) throw new Error(payload.error?.message || "加载失败");
+  return payload.data;
+}
+
+async function changeRegion(select) {
+  regionRequest?.abort();
+  const controller = new AbortController();
+  regionRequest = controller;
+  const section = select.closest("[data-platform]");
+  const grid = section.querySelector(".rank-grid");
+  const note = section.querySelector("[data-note]");
+  const previousNote = platformViews.get("youtube").summary;
+  note.textContent = "正在切换地区…";
+  grid.setAttribute("aria-busy", "true");
+  try {
+    const data = await fetchBoard(select.value, controller.signal);
+    if (controller.signal.aborted) return;
+    applySnapshot(data);
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    select.value = ytSelected;
+    note.textContent = previousNote;
+    toast(`地区切换失败：${error.message}`, null);
+  } finally {
+    if (regionRequest === controller) {
+      regionRequest = null;
+      grid.removeAttribute("aria-busy");
+    }
+  }
+}
+
+async function load() {
   const board = $("board");
-  const select = board.querySelector("[data-yt-region]");
-  if (select) select.disabled = true;
   board.setAttribute("aria-busy", "true");
   try {
-    const url = region ? `/api/v1/showcase?yt_region=${encodeURIComponent(region)}` : "/api/v1/showcase";
-    const response = await fetch(url);
-    const payload = await response.json();
-    if (!payload.ok) throw new Error(payload.error?.message || "加载失败");
-    sections = payload.data.sections || [];
-    ytRegions = payload.data.youtube_regions || [];
-    ytSelected = payload.data.youtube_selected || null;
-    renderFilters();
-    render();
-    selectPlatform(sections.some(s => s.platform === active) ? active : "all");
-    if (select && (document.activeElement === document.body || document.activeElement === select)) {
-      board.querySelector("[data-yt-region]")?.focus({ preventScroll: true });
-    }
+    const data = await fetchBoard();
+    applySnapshot(data);
   } catch (error) {
-    if (select) {
-      select.value = ytSelected;
-      toast(`地区切换失败：${error.message}`);
-    } else {
-      board.innerHTML = `<div class="board-empty glass-card" role="alert">加载失败：${esc(error.message)}</div>`;
-    }
+    board.innerHTML = `<div class="board-empty glass-card" role="alert">加载失败：${esc(error.message)}</div>`;
   } finally {
-    if (select) select.disabled = false;
     board.removeAttribute("aria-busy");
   }
 }

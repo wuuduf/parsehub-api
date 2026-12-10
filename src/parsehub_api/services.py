@@ -195,12 +195,15 @@ class ResolverService:
                 }
             )
 
+        info = getattr(getattr(result, "dl", None), "info_json", None)
+        author = (info.get("uploader") or info.get("channel")) if isinstance(info, dict) else None
         platform = result.platform
         return {
             "platform": {"id": platform.id, "name": platform.display_name},
             "post": {
                 "type": result.type.value,
                 "title": result.title,
+                **({"author": author.strip()} if isinstance(author, str) and author.strip() else {}),
                 "content": result.content,
                 "canonical_url": result.raw_url,
             },

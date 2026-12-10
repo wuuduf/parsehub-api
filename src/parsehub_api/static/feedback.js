@@ -1,8 +1,12 @@
 let toastTimer;
-export function toast(message) {
-  const dialog = document.querySelector("dialog[open]");
-  if (dialog) {
-    const status = dialog.querySelector(".dialog-status");
+// Entry modules from the previous release omit the target. Capture their dialog at invocation.
+function focusedDialog() {
+  return document.activeElement?.closest("dialog[open]") || null;
+}
+
+export function toast(message, dialog = focusedDialog()) {
+  const status = dialog?.open && dialog.querySelector(".dialog-status");
+  if (status) {
     status.textContent = message;
     return;
   }
@@ -15,14 +19,15 @@ export function toast(message) {
 
 document.addEventListener("close", event => {
   const status = event.target.querySelector(".dialog-status");
-  if (status) status.textContent = "";
+  if (status && !event.target.open) status.textContent = "";
 }, true);
 
-export async function copyTextToClipboard(text, confirmation) {
+export async function copyTextToClipboard(text, confirmation, dialog = focusedDialog(), isCurrent = () => true) {
+  let message = confirmation;
   try {
     await navigator.clipboard.writeText(text);
-    toast(confirmation);
   } catch {
-    toast("浏览器未允许复制，请选中文字后手动复制。");
+    message = "浏览器未允许复制，请选中文字后手动复制。";
   }
+  if (isCurrent()) toast(message, dialog);
 }

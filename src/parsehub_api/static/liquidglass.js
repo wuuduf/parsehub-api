@@ -1457,7 +1457,6 @@ var GlassRenderer = class {
     this.contextLost = false;
     this.canvas = document.createElement("canvas");
     this.canvas.style.display = "none";
-    document.body.appendChild(this.canvas);
     this.cropCanvas = document.createElement("canvas");
     this.cropCtx = this.cropCanvas.getContext("2d");
     const gl = this.canvas.getContext("webgl", {
@@ -1470,8 +1469,15 @@ var GlassRenderer = class {
       throw new Error("LiquidGlass: WebGL is not supported in this browser.");
     }
     this.gl = gl;
-    this._initPrograms();
-    this._initBuffers();
+    // ParseHub patch: a failed construction must leave no canvas or GPU context behind.
+    try {
+      this._initPrograms();
+      this._initBuffers();
+    } catch (error) {
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+      throw error;
+    }
+    document.body.appendChild(this.canvas);
     this._onContextLost = (e) => {
       e.preventDefault();
       this.contextLost = true;
@@ -1674,6 +1680,7 @@ var GlassRenderer = class {
       gl.deleteProgram(this.blitP);
       gl.deleteProgram(this.blurP);
       gl.deleteProgram(this.glassP);
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
     }
     this.canvas.remove();
   }
@@ -1866,13 +1873,20 @@ var LiquidGlass = class _LiquidGlass {
   // ────────────────────────────────────────────
   static async init(options) {
     const instance = new _LiquidGlass(options);
-    await instance._start();
-    return instance;
+    try {
+      await instance.start();
+      return instance;
+    } catch (error) {
+      instance.destroy();
+      throw error;
+    }
   }
   // ────────────────────────────────────────────
   // Lifecycle
   // ────────────────────────────────────────────
-  async _start() {
+  // ParseHub patch: allow the owner to tear down partial startup synchronously.
+  async start(signal) {
+    signal?.throwIfAborted();
     this.root.style.userSelect = "none";
     this.root.style.webkitUserSelect = "none";
     this._setupGlassElements();
@@ -1880,8 +1894,11 @@ var LiquidGlass = class _LiquidGlass {
     this._sortedChildren = this._getSortedChildren();
     this._handleResize();
     await this.capture.prefetchFontEmbedCSS();
+    signal?.throwIfAborted();
     await this._captureGlassContent();
-    await this._prewarmStaticCaptures();
+    signal?.throwIfAborted();
+    await this._prewarmStaticCaptures(signal);
+    signal?.throwIfAborted();
     window.addEventListener("resize", this._onResize);
     this.root.addEventListener("pointerdown", this._onPointerDown);
     window.addEventListener("pointermove", this._onPointerMove);
@@ -2177,8 +2194,9 @@ var LiquidGlass = class _LiquidGlass {
    * frame's glass shader sees an empty (white) local scene for
    * ~one or two frames while the async captures resolve.
    */
-  async _prewarmStaticCaptures() {
+  async _prewarmStaticCaptures(signal) {
     for (const child of this._sortedChildren) {
+      signal?.throwIfAborted();
       if (this.glassSet.has(child)) continue;
       const tag = child.tagName;
       if (tag === "CANVAS" || tag === "IMG" || tag === "VIDEO") continue;

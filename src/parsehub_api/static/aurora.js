@@ -6,7 +6,8 @@
 const TAU = Math.PI * 2;
 
 export function startAurora(canvas, palette) {
-  const ctx = canvas.getContext("2d", { alpha: false });
+  const ctx = canvas?.getContext("2d", { alpha: false });
+  if (!ctx) return () => {};
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   let width = 0;
   let height = 0;

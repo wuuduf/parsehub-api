@@ -9,6 +9,11 @@ const secretDialog = $("secretDialog");
 
 let adminToken = sessionStorage.getItem("parsehub_admin") || "";
 let platformRows = [];
+let credentialEditor;
+let showcaseRequest = 0;
+let regionRevision = 0;
+let regionsDirty = false;
+const pendingCredentials = new Map();
 
 /* ---------- helpers ---------- */
 
@@ -59,8 +64,10 @@ async function showApp() {
 }
 
 async function loadShowcase() {
+  const request = ++showcaseRequest;
   try {
     const data = await api("/api/admin/showcase");
+    if (request !== showcaseRequest) return;
     $("ytKeyNote").textContent = data.youtube_configured
       ? ""
       : "YouTube 未配置 API Key，暂不展示";
@@ -77,11 +84,13 @@ async function loadShowcase() {
         </div>
       </div>`;
     }).join("");
+    if (regionsDirty) return;
     const enabled = new Set(data.youtube_regions_enabled || []);
     $("ytRegions").innerHTML = (data.youtube_regions_available || [])
       .map((r) => `<button class="chip mini ${enabled.has(r.code) ? "active" : ""}" aria-pressed="${enabled.has(r.code)}" data-region="${esc(r.code)}" type="button">${esc(r.label)}</button>`)
       .join("");
   } catch (error) {
+    if (request !== showcaseRequest) return;
     $("showcaseList").innerHTML = `<div class="muted">${esc(error.message)}</div>`;
   }
 }
@@ -115,9 +124,10 @@ async function loadKeys() {
 async function createKey() {
   const name = $("keyName").value.trim();
   const quota = Number($("keyQuota").value) || null;
-  if (!name) { toast("请输入名称"); return; }
+  if (!name) { toast("请输入名称", null); return; }
   const created = await api("/api/admin/keys", { method: "POST", body: JSON.stringify({ name, daily_quota: quota }) });
   $("newSecret").textContent = created.api_key;
+  secretDialog.querySelector(".dialog-status")?.replaceChildren();
   secretDialog.showModal();
   $("keyName").value = "";
   $("keyQuota").value = "";
@@ -129,7 +139,7 @@ async function toggleKey(id, enabled) {
     await api(`/api/admin/keys/${id}`, { method: "PATCH", body: JSON.stringify({ enabled }) });
     loadKeys();
   } catch (error) {
-    toast(error.message);
+    toast(error.message, null);
   }
 }
 
@@ -140,7 +150,7 @@ async function deleteKey(id) {
     loadKeys();
     loadStatus();
   } catch (error) {
-    toast(error.message);
+    toast(error.message, null);
   }
 }
 
@@ -149,35 +159,51 @@ async function deleteKey(id) {
 async function loadPlatforms() {
   platformRows = await api("/api/admin/credentials");
   $("platforms").innerHTML = platformRows.map((row, index) => {
-    const policy = row.cookie_policy;
-    const label = !policy.supported
-      ? "不支持 Cookie"
-      : row.cookie_configured
-        ? "Cookie 已配置"
-        : policy.required.length
-          ? "需要 Cookie"
-          : "Cookie 可选";
     return `<div class="platform-card">
-      <div class="top">
-        <div class="name">${esc(row.name)}</div>
-        <span class="status ${row.cookie_configured ? "ok" : ""}">${label}</span>
-      </div>
-      <div class="muted hint">${policy.required.length ? "必需：" + esc(policy.required.join(", ")) : policy.supported ? "无硬性必需字段" : "当前解析器不读取 Cookie"}<br>代理：${esc(row.proxy || "默认出口")}</div>
+      <div class="top"><div class="name">${esc(row.name)}</div><span class="status"></span></div>
+      <div class="muted hint" data-details></div>
       <div style="margin-top:11px">
-        <button class="btn small" data-credential="${index}" type="button">${policy.supported ? "设置 Cookie / 代理" : "设置代理"}</button>
+        <button class="btn small" data-credential="${index}" type="button">${row.cookie_policy.supported ? "设置 Cookie / 代理" : "设置代理"}</button>
       </div>
+      <div class="hint" role="status" data-feedback></div>
     </div>`;
   }).join("");
+  platformRows.forEach(renderPlatform);
+}
+
+function platformCard(index) {
+  return $("platforms").querySelector(`[data-credential="${index}"]`).closest(".platform-card");
+}
+
+function renderPlatform(row, index) {
+  const policy = row.cookie_policy;
+  const label = !policy.supported
+    ? "不支持 Cookie"
+    : row.cookie_configured
+      ? "Cookie 已配置"
+      : policy.required.length
+        ? "需要 Cookie"
+        : "Cookie 可选";
+  const card = platformCard(index);
+  const status = card.querySelector(".status");
+  status.textContent = label;
+  status.classList.toggle("ok", row.cookie_configured);
+  card.querySelector("[data-details]").innerHTML = esc(policy.required.length
+    ? "必需：" + policy.required.join(", ") : policy.supported ? "无硬性必需字段" : "当前解析器不读取 Cookie")
+    + "<br>代理：" + esc(row.proxy || "默认出口");
 }
 
 function openCredential(row) {
+  credentialEditor = { row, revision: 0 };
+  credentialDialog.querySelector(".dialog-status")?.replaceChildren();
+  syncCredentialButtons();
   const policy = row.cookie_policy;
   $("platformId").value = row.platform;
   $("credentialTitle").textContent = `${row.name} 设置`;
   $("cookie").value = "";
   $("cookie").disabled = !policy.supported;
   $("proxy").value = "";
-  $("proxy").placeholder = row.proxy ? `已配置 ${row.proxy}，留空保留` : "输入代理地址";
+  updateProxyHint(row);
   $("removeProxy").checked = false;
   const required = policy.required.length ? `<b>必需字段：</b>${esc(policy.required.join(", "))}<br>` : "";
   const recommended = policy.recommended.length ? `<b>推荐字段：</b>${esc(policy.recommended.join(", "))}<br>` : "";
@@ -185,27 +211,83 @@ function openCredential(row) {
   credentialDialog.showModal();
 }
 
-async function saveCredential() {
-  const platform = $("platformId").value;
-  const cookie = $("cookie").disabled ? null : ($("cookie").value || null);
-  const proxy = $("removeProxy").checked ? null : ($("proxy").value.trim() || undefined);
-  const result = await api(`/api/admin/credentials/${platform}`, { method: "PUT", body: JSON.stringify({ cookie, proxy }) });
-  credentialDialog.close();
-  toast(result.warnings.length ? `已保存；${result.warnings.join("；")}` : "已保存");
-  await loadPlatforms();
+function updateProxyHint(row) {
+  $("proxy").placeholder = row.proxy ? `已配置 ${row.proxy}，留空保留` : "输入代理地址";
 }
 
-async function clearCredential() {
-  const platform = $("platformId").value;
-  if (!confirm("清除这个平台的 Cookie 和代理？")) return;
-  await api(`/api/admin/credentials/${platform}`, { method: "DELETE" });
-  credentialDialog.close();
-  toast("平台配置已清除");
-  await loadPlatforms();
+function setBusy(button, busy) {
+  if (busy) {
+    button.setAttribute("aria-disabled", "true");
+    button.setAttribute("aria-busy", "true");
+  } else {
+    button.removeAttribute("aria-disabled");
+    button.removeAttribute("aria-busy");
+  }
+}
+
+function syncCredentialButtons() {
+  const pending = pendingCredentials.get(credentialEditor.row.platform);
+  for (const [id, method, idle, working] of [
+    ["saveCredentialBtn", "PUT", "保存", "保存中"],
+    ["clearCredentialBtn", "DELETE", "清除配置", "清除中"],
+  ]) {
+    const button = $(id);
+    setBusy(button, pending === method);
+    if (pending) button.setAttribute("aria-disabled", "true");
+    button.textContent = pending === method ? working : idle;
+  }
+}
+
+async function changeCredential(method) {
+  const editor = credentialEditor;
+  const { platform, name } = editor.row;
+  const revision = editor.revision;
+  if (pendingCredentials.has(platform)) return;
+  if (method === "DELETE" && !confirm("清除这个平台的 Cookie 和代理？")) return;
+  const cardIndex = platformRows.findIndex(row => row.platform === platform);
+  const feedback = platformCard(cardIndex).querySelector("[data-feedback]");
+  const options = { method };
+  if (method === "PUT") {
+    const cookie = $("cookie").disabled ? null : ($("cookie").value || null);
+    const proxy = $("removeProxy").checked ? null : ($("proxy").value.trim() || undefined);
+    options.body = JSON.stringify({ cookie, proxy });
+  }
+
+  pendingCredentials.set(platform, method);
+  syncCredentialButtons();
+  feedback.textContent = "";
+  credentialDialog.querySelector(".dialog-status")?.replaceChildren();
+  try {
+    const result = await api(`/api/admin/credentials/${platform}`, options);
+    const warnings = result?.warnings || [];
+    const outcome = (method === "PUT" ? "配置已保存" : "配置已清除") + (warnings.length ? "；" + warnings.join("；") : "");
+    if (credentialEditor === editor && credentialDialog.open) {
+      if (editor.revision === revision) credentialDialog.close();
+      else toast(outcome + "。当前编辑的更改尚未保存。", credentialDialog);
+    }
+    feedback.textContent = outcome;
+    try {
+      const rows = await api("/api/admin/credentials");
+      const updated = rows.find(row => row.platform === platform);
+      if (!updated) throw new Error("平台信息缺失");
+      platformRows[cardIndex] = updated;
+      renderPlatform(updated, cardIndex);
+      if (credentialDialog.open && credentialEditor.row.platform === platform) updateProxyHint(updated);
+    } catch {
+      feedback.textContent = outcome + "。列表刷新失败，请重新加载页面。";
+    }
+  } catch (error) {
+    feedback.textContent = `${name}：${error.message}`;
+    if (credentialEditor === editor && credentialDialog.open) toast(error.message, credentialDialog);
+  } finally {
+    pendingCredentials.delete(platform);
+    syncCredentialButtons();
+  }
 }
 
 function copySecret() {
-  return copyTextToClipboard($("newSecret").textContent, "密钥已复制");
+  const secret = $("newSecret").textContent;
+  return copyTextToClipboard(secret, "密钥已复制", secretDialog, () => secretDialog.open && $("newSecret").textContent === secret);
 }
 
 /* ---------- events ---------- */
@@ -214,27 +296,27 @@ function bindAction(id, pendingLabel, action) {
   const button = $(id);
   const label = button.textContent;
   button.addEventListener("click", async () => {
-    if (button.disabled) return;
-    button.disabled = true;
-    button.setAttribute("aria-busy", "true");
+    if (button.getAttribute("aria-busy") === "true") return;
+    setBusy(button, true);
     button.textContent = pendingLabel;
     try {
       await action();
     } catch (error) {
-      toast(error.message);
+      toast(error.message, null);
     } finally {
       button.textContent = label;
-      button.removeAttribute("aria-busy");
-      button.disabled = false;
+      setBusy(button, false);
     }
   });
 }
 
+credentialDialog.addEventListener("input", () => { credentialEditor.revision++; });
+
 bindAction("loginBtn", "验证中", login);
 $("logoutBtn").addEventListener("click", logout);
 bindAction("createKeyBtn", "生成中", createKey);
-bindAction("saveCredentialBtn", "保存中", saveCredential);
-bindAction("clearCredentialBtn", "清除中", clearCredential);
+$("saveCredentialBtn").addEventListener("click", () => changeCredential("PUT"));
+$("clearCredentialBtn").addEventListener("click", () => changeCredential("DELETE"));
 $("closeCredentialBtn").addEventListener("click", () => credentialDialog.close());
 $("copySecretBtn").addEventListener("click", copySecret);
 $("closeSecretBtn").addEventListener("click", () => secretDialog.close());
@@ -258,7 +340,7 @@ async function setShowcase(platform, body) {
     await api(`/api/admin/showcase/${platform}`, { method: "PUT", body: JSON.stringify(body) });
     loadShowcase();
   } catch (error) {
-    toast(error.message);
+    toast(error.message, null);
   }
 }
 
@@ -277,20 +359,26 @@ $("showcaseList").addEventListener("change", (event) => {
 
 $("ytRegions").addEventListener("click", (event) => {
   const chip = event.target.closest("[data-region]");
-  if (chip) chip.setAttribute("aria-pressed", String(chip.classList.toggle("active")));
+  if (!chip) return;
+  regionRevision++;
+  regionsDirty = true;
+  chip.setAttribute("aria-pressed", String(chip.classList.toggle("active")));
 });
 
 bindAction("saveRegionsBtn", "保存中", async () => {
+  const submitted = regionRevision;
   const regions = [...document.querySelectorAll("#ytRegions .chip.active")].map((c) => c.dataset.region);
   await api("/api/admin/showcase/youtube-regions", { method: "PUT", body: JSON.stringify({ regions }) });
-  toast("地区已保存，下次刷新生效");
+  showcaseRequest++;
+  if (submitted === regionRevision) regionsDirty = false;
+  toast("地区已保存，下次刷新生效", null);
   await api("/api/admin/showcase/refresh", { method: "POST" });
   await loadShowcase();
 });
 
 bindAction("refreshShowcaseBtn", "刷新中", async () => {
   const result = await api("/api/admin/showcase/refresh", { method: "POST" });
-  toast(result.refreshed ? "已刷新" : "榜单正在刷新");
+  toast(result.refreshed ? "已刷新" : "榜单正在刷新", null);
   await loadShowcase();
 });
 

@@ -38,6 +38,8 @@ async function checkBrowser(browser) {
     .filter(r => /\/(aurora|liquidglass|glass)\.js$/.test(r.name)).length), 0);
 
   await page.goto(base + "/parse");
+  assert.equal(await page.locator("#keyDialog").evaluate(el => el.open), false);
+  await page.locator("#keyBtn").click();
   await page.locator("#saveKeyBtn").click();
   assert.match(await page.locator("#keyDialog .dialog-status").innerText(), /输入 API Key/);
   await page.locator("#apiKey").fill("fixture-a");
@@ -65,6 +67,10 @@ async function checkBrowser(browser) {
   assert.equal(requests, 1);
   await page.locator("[data-action=toggle-all]").click();
   assert.equal(await page.locator("#selectedCount").innerText(), "0");
+  await page.getByRole("button", { name: "列表", exact: true }).click();
+  assert.equal(await page.locator(".media-grid").getAttribute("data-layout"), "list");
+  assert.equal(await page.locator(".media-check").isChecked(), false);
+  await page.getByRole("button", { name: "网格", exact: true }).click();
   await page.locator(".media-check").check();
   await page.screenshot({ path: path.join(output, "desktop.png") });
 
@@ -159,12 +165,12 @@ async function checkBrowser(browser) {
     viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: "reduce",
   });
   await mobile.goto(base + "/parse");
-  await mobile.locator("#apiKey").fill("fixture-b");
-  await mobile.locator("#saveKeyBtn").click();
   await mobile.locator("#input").fill("手机分享");
   await mobile.locator("#toast.show").waitFor({ state: "hidden" });
   await mobile.screenshot({ path: path.join(output, "mobile-parse.png") });
   await mobile.locator("#parseBtn").click();
+  await mobile.locator("#apiKey").fill("fixture-b");
+  await mobile.locator("#saveKeyBtn").click();
   await mobile.locator("[data-action=download-zip]").waitFor();
   assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.equal(await mobile.locator(".ambient").evaluate(el => getComputedStyle(el, "::before").animationName), "none");

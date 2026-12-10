@@ -30,11 +30,13 @@ CSP（禁止内联脚本与第三方源）交付。`web.py` / `admin.py` 只负�
 
 ### 本地补丁
 
-已对打包产物打过一处补丁，`git diff` 或搜索注释 `ParseHub patch` 可定位：
+已对打包产物打过以下补丁，`git diff` 或搜索注释 `ParseHub patch` 可定位：
 
 - `createImage()`：上游 `img.decode()` 之后接一个裸 `requestAnimationFrame`，两者都可能
   永久挂起（某些 Chromium 对大 foreignObject SVG 的 `decode()`；隐藏标签页里 rAF 不触发）。
   补丁把 `decode()` 当作尽力而为的提示并加 300ms 超时兜底，rAF 也加 setTimeout 回退。
+
+- 渲染器支持通过 `start(signal)` 取消初始化。窗口尺寸或动效偏好改变时，页面同步清理旧实例，初始化失败和销毁时释放 WebGL 上下文。
 
 ### 升级步骤
 

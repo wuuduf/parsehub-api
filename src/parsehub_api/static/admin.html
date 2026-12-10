@@ -3,32 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#05060f">
+<meta name="theme-color" content="#18181c">
 <title>ParseHub 管理台</title>
 <link rel="stylesheet" href="/static/theme.css">
 </head>
-<body>
+<body class="admin-page">
 
-<div class="ambient" aria-hidden="true"></div>
 <div id="root">
-
   <header class="topbar glass-panel shell" id="glassHeader">
-    <div class="brand">
-      <div class="mark">P</div>
-      <div>
-        <h1>ParseHub 管理台</h1>
-        <small>平台凭据与 API Key</small>
-      </div>
-    </div>
+    <a class="brand" href="/" aria-label="ParseHub 首页"><span class="mark" aria-hidden="true"></span>ParseHub</a>
+    <nav class="main-nav" aria-label="主导航">
+      <a href="/">发现</a>
+      <a href="/parse">解析</a>
+      <a href="/admin" aria-current="page">管理</a>
+    </nav>
     <div class="top-actions">
       <button class="btn icon-btn" id="themeBtn" type="button" aria-label="切换主题"></button>
       <button class="btn" id="logoutBtn" type="button">退出</button>
     </div>
   </header>
 
-  <section id="login" class="login-card glass-panel" >
-    <h2>管理员认证</h2>
-    <p>输入服务器环境变量 <b>PARSEHUB_ADMIN_TOKEN</b>，密钥只保存在当前浏览器会话中。</p>
+  <section id="login" class="login-card glass-panel">
+    <h1>管理员登录</h1>
+    <p>使用服务器配置的管理员密钥登录。</p>
     <input id="token" type="password" aria-label="管理员密钥" placeholder="管理员密钥" autocomplete="off">
     <div class="row" style="margin-top:16px">
       <button class="btn primary" id="loginBtn" type="button">进入管理台</button>
@@ -38,11 +35,12 @@
 
 <main class="page-flow">
   <section id="app" class="admin-grid shell" hidden>
+    <h1 class="admin-title wide">管理台</h1>
     <div class="glass-card card-pad">
       <h2>生成 API Key</h2>
       <div class="toolbar">
-        <input id="keyName" type="text" placeholder="名称，例如：我的 iPhone">
-        <input id="keyQuota" type="number" min="1" placeholder="独立日额度">
+        <input id="keyName" type="text" aria-label="Key 名称" placeholder="名称，例如：我的 iPhone">
+        <input id="keyQuota" type="number" aria-label="每日额度" min="1" placeholder="独立日额度">
         <button class="btn primary" id="createKeyBtn" type="button">生成</button>
       </div>
       <p class="muted hint">密钥明文只显示一次，服务端仅保存不可逆摘要。</p>
@@ -81,7 +79,7 @@
   </section>
 </main>
 
-<dialog id="credentialDialog">
+<dialog id="credentialDialog" aria-labelledby="credentialTitle">
   <h3 id="credentialTitle">平台设置</h3>
   <input id="platformId" type="hidden">
   <div id="cookieHint" class="muted" style="margin-bottom:10px;line-height:1.65;font-size:13px"></div>
@@ -98,8 +96,8 @@
   </div>
 </dialog>
 
-<dialog id="secretDialog">
-  <h3>API Key 已生成</h3>
+<dialog id="secretDialog" aria-labelledby="secretTitle">
+  <h3 id="secretTitle">API Key 已生成</h3>
   <p class="muted">请立即复制，关闭后无法再次查看。</p>
   <div id="newSecret" class="secret"></div>
   <p class="dialog-status" role="status"></p>
