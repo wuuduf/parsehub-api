@@ -27,8 +27,10 @@
     <h1>管理员登录</h1>
     <p>使用服务器配置的管理员密钥登录。</p>
     <input id="token" type="password" aria-label="管理员密钥" placeholder="管理员密钥" autocomplete="off">
+    <div id="loginError" role="alert"></div>
     <div class="row" style="margin-top:16px">
       <button class="btn primary" id="loginBtn" type="button">进入管理台</button>
+      <button class="btn" id="retryLogin" type="button" hidden>重试上次登录</button>
     </div>
   </section>
 </div>
@@ -36,7 +38,12 @@
 <main class="page-flow">
   <section id="app" class="admin-grid shell" hidden>
     <h1 class="admin-title wide">管理台</h1>
-    <div class="glass-card card-pad">
+    <nav class="admin-nav wide" aria-label="管理分区">
+      <a href="#keySection">密钥</a>
+      <a href="#platformSection">平台配置</a>
+      <a href="#showcaseSection">热榜</a>
+    </nav>
+    <div class="glass-card card-pad" id="keySection" tabindex="-1">
       <h2>生成 API Key</h2>
       <div class="toolbar">
         <input id="keyName" type="text" aria-label="Key 名称" placeholder="名称，例如：我的 iPhone">
@@ -56,13 +63,22 @@
       <div id="keys" class="list"></div>
     </div>
 
-    <div class="glass-card card-pad wide">
-      <h2>平台 Cookie 与代理</h2>
+    <div class="glass-card card-pad wide" id="platformSection" tabindex="-1">
+      <div class="platform-head">
+        <h2>平台 Cookie 与代理</h2>
+        <select id="platformFilter" aria-label="筛选平台配置">
+          <option value="all">全部平台</option>
+          <option value="required">缺少必需 Cookie</option>
+          <option value="configured">已配置 Cookie</option>
+          <option value="proxy">已配置代理</option>
+        </select>
+      </div>
       <p class="muted hint">Cookie 使用服务端密钥加密保存，列表不会回显明文。</p>
       <div id="platforms" class="platforms"></div>
+      <p id="noPlatforms" class="muted" role="status" hidden>没有符合条件的平台</p>
     </div>
 
-    <div class="glass-card card-pad wide">
+    <div class="glass-card card-pad wide" id="showcaseSection" tabindex="-1">
       <h2>发现页热榜</h2>
       <p class="muted hint">选择在 <b>/discover</b> 展示的平台与条数。YouTube 需配置 Data API Key（Google 已下线 trending 页）。</p>
       <div class="row" style="margin-bottom:14px">
@@ -70,7 +86,7 @@
         <span id="ytKeyNote" class="muted hint"></span>
       </div>
       <div id="showcaseList" class="list"></div>
-      <div style="margin-top:16px">
+      <div id="regionSettings" style="margin-top:16px" hidden>
         <label class="lbl">YouTube 展示地区（发现页下拉，可多选）</label>
         <div id="ytRegions" class="filters" style="margin:6px 0 10px"></div>
         <button class="btn small" id="saveRegionsBtn" type="button">保存地区</button>

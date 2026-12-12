@@ -1,14 +1,15 @@
 import { initTheme } from "/static/theme.js";
 import { toast } from "/static/feedback.js";
+import { esc, fetchData, urlAttribute } from "/static/common.js";
 
 initTheme();
 
 const $ = (id) => document.getElementById(id);
 
-const PLATFORM_STYLE = {
-  bilibili: { color: "#fb7299", glyph: "B" },
-  youtube: { color: "#ff0000", glyph: "YT" },
-  zhihu: { color: "#0084ff", glyph: "知" },
+const PLATFORMS = {
+  bilibili: { color: "#fb7299", glyph: "B", work: /^https:\/\/www\.bilibili\.com\/video\/BV[a-zA-Z0-9]+(?:[/?#]|$)/ },
+  youtube: { color: "#ff0000", glyph: "YT", work: /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]+(?:[&#]|$)/ },
+  zhihu: { color: "#0084ff", glyph: "知", work: /^https:\/\/www\.zhihu\.com\/question\/\d+(?:[/?#]|$)/ },
   weibo: { color: "#e6162d", glyph: "微" },
   douyin: { color: "#fe2c55", glyph: "抖" },
   twitter: { color: "#1d9bf0", glyph: "X" },
@@ -20,18 +21,8 @@ let ytRegions = [];
 let ytSelected = null;
 let regionRequest;
 
-function esc(value) {
-  return String(value ?? "").replace(/[&<>"']/g, (c) => (
-    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
-  ));
-}
-
-function urlAttribute(value) {
-  return /^https?:\/\//.test(value || "") ? esc(value) : "#";
-}
-
 function platGlyph(platform) {
-  const glyph = PLATFORM_STYLE[platform]?.glyph || "↗";
+  const glyph = PLATFORMS[platform]?.glyph || "↗";
   return `<span class="plat-glyph" aria-hidden="true">${esc(glyph)}</span>`;
 }
 
@@ -47,19 +38,30 @@ function coverHtml(item) {
 }
 
 function card(item) {
-  const lead = item.rank === 1;
+  const lead = item.rank === 1 && item.cover;
+  const parse = PLATFORMS[item.platform]?.work?.test(item.url);
+  const rank = esc(String(item.rank).padStart(2, "0"));
   return `<article class="rank-card${lead ? " lead" : ""}">
-    <div data-rank="${esc(String(item.rank).padStart(2, "0"))}" aria-hidden="true" class="rank-cover${item.cover ? "" : item.avatar ? " avatar" : " icon"}">${coverHtml(item)}</div>
-    <span class="rank-num" aria-label="第 ${esc(item.rank)} 名">${lead ? "榜首" : esc(String(item.rank).padStart(2, "0"))}</span>
+    <div aria-hidden="true" class="rank-cover${item.cover ? "" : item.avatar ? " avatar" : " icon"}">${coverHtml(item)}</div>
+    <span class="rank-num" aria-label="第 ${esc(item.rank)} 名">${lead ? "榜首" : rank}</span>
     <div class="rank-body">
       <a class="rank-title" href="${urlAttribute(item.url)}" target="_blank" rel="noopener">${esc(item.title)}</a>
-      ${item.author ? `<div class="rank-author">${esc(item.author)}</div>` : ""}
+      ${item.author || parse ? `<div class="rank-meta">
+        ${item.author ? `<span class="rank-author">${esc(item.author)}</span>` : ""}
+        ${parse ? `<a class="rank-parse" href="/parse?input=${encodeURIComponent(item.url)}" aria-label="去解析 ${esc(item.title)}">去解析</a>` : ""}
+      </div>` : ""}
     </div>
   </article>`;
 }
 
 function sectionNote(section) {
-  return section.items.length ? `${section.items.length} 条` : section.ok ? "暂无内容" : "抓取失败，稍后重试";
+  if (!section.items.length) return section.ok ? "暂无内容" : "抓取失败，稍后重试";
+  if (section.ok) return `${section.items.length} 条`;
+  if (!section.fetched_at) return "更新失败，正在显示缓存榜单";
+  const minutes = Math.max(0, Math.floor((Date.now() / 1000 - section.fetched_at) / 60));
+  const age = minutes >= 1440 ? `${Math.floor(minutes / 1440)} 天前`
+    : minutes >= 60 ? `${Math.floor(minutes / 60)} 小时前` : minutes ? `${minutes} 分钟前` : "刚刚";
+  return `更新失败，正在显示 ${age}的榜单`;
 }
 
 function gridHtml(section) {
@@ -77,7 +79,7 @@ function createView(section) {
   const node = document.createElement("div");
   node.className = "board-section";
   node.dataset.platform = section.platform;
-  node.style.setProperty("--platform", PLATFORM_STYLE[section.platform]?.color || "#7865dc");
+  node.style.setProperty("--platform", PLATFORMS[section.platform]?.color || "#7865dc");
   node.innerHTML = `<div class="board-head"><h3 tabindex="-1"></h3><span data-note role="status"></span></div>
     <div class="rank-grid"></div>`;
   if (section.platform === "youtube") {
@@ -98,7 +100,7 @@ function applySnapshot(data) {
   const filters = $("filters");
   const focused = document.activeElement || document.body;
   const focusedPlatform = focused.closest("[data-platform]")?.dataset.platform;
-  const focusedUrl = focused.closest(".rank-title")?.href;
+  const focusedUrl = focused.closest(".rank-card a")?.href;
   const sections = data.sections || [];
   ytRegions = data.youtube_regions || [];
   ytSelected = data.youtube_selected || null;
@@ -148,7 +150,7 @@ function applySnapshot(data) {
   selectPlatform(platformViews.has(active) ? active : "all");
   if (focused !== document.activeElement || !focused.isConnected || focused.hidden) {
     const owner = platformViews.get(focusedPlatform)?.node;
-    const matching = focusedUrl && owner && [...owner.querySelectorAll(".rank-title")].find(a => a.href === focusedUrl);
+    const matching = focusedUrl && owner && [...owner.querySelectorAll(".rank-card a")].find(link => link.href === focusedUrl);
     const fallback = owner?.querySelector("[data-yt-region]:not([hidden])") || owner?.querySelector("h3");
     const original = focused.isConnected && !focused.closest("[hidden]") ? focused : null;
     (original || matching || fallback || filters.querySelector('[aria-pressed="true"]')).focus({ preventScroll: true });
@@ -178,6 +180,11 @@ $("board").addEventListener("error", (event) => {
   if (img.tagName !== "IMG") return;
   const cover = img.closest(".rank-cover");
   if (!cover) return;
+  const lead = cover.closest(".lead");
+  if (lead) {
+    lead.classList.remove("lead");
+    lead.querySelector(".rank-num").textContent = "01";
+  }
   const avatar = img.dataset.avatar;
   cover.className = "rank-cover " + (avatar ? "avatar" : "icon");
   cover.innerHTML = avatar ? avatarCover(avatar, img.dataset.plat) : platGlyph(img.dataset.plat);
@@ -190,10 +197,7 @@ $("board").addEventListener("change", (event) => {
 
 async function fetchBoard(region, signal) {
   const url = region ? `/api/v1/showcase?yt_region=${encodeURIComponent(region)}` : "/api/v1/showcase";
-  const response = await fetch(url, { signal });
-  const payload = await response.json();
-  if (!payload.ok) throw new Error(payload.error?.message || "加载失败");
-  return payload.data;
+  return fetchData(url, { signal });
 }
 
 async function changeRegion(select) {
@@ -225,12 +229,19 @@ async function changeRegion(select) {
 
 async function load() {
   const board = $("board");
+  const retrying = board.contains(document.activeElement);
   board.setAttribute("aria-busy", "true");
+  board.innerHTML = '<div class="board-empty" role="status">正在加载热榜…</div>';
   try {
     const data = await fetchBoard();
     applySnapshot(data);
+    if (retrying && document.activeElement === document.body) $("filters").querySelector(".active").focus();
   } catch (error) {
-    board.innerHTML = `<div class="board-empty glass-card" role="alert">加载失败：${esc(error.message)}</div>`;
+    board.innerHTML = `<div class="board-empty glass-card" role="alert">加载失败：${esc(error.message)}
+      <button type="button" class="btn">重试</button></div>`;
+    const retry = board.querySelector("button");
+    retry.addEventListener("click", load);
+    if (retrying && document.activeElement === document.body) retry.focus();
   } finally {
     board.removeAttribute("aria-busy");
   }

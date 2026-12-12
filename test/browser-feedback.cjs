@@ -122,6 +122,57 @@ async function admin(page) {
   await page.screenshot({ path: path.join(output, "admin-feedback.png") });
 }
 
+async function session(page) {
+  let checks = 0;
+  const rows = ["可选", "必需"].map((name, index) => ({
+    name, platform: `fixture${index}`,
+    cookie_policy: { supported: true, required: index ? ["session"] : [], recommended: [], note: "" },
+  }));
+  await page.route("**/api/admin/status", route => {
+    checks++;
+    return route.fulfill(ok({ platform_count: 2, api_key_count: 0 }));
+  });
+  await page.route("**/api/admin/keys", route => route.fulfill(ok([])));
+  await page.route("**/api/admin/credentials", route => route.fulfill(ok(rows)));
+  await page.route("**/api/admin/showcase", route => route.fulfill(ok({ platforms: [], youtube_configured: true })));
+  await page.goto(base + "/admin");
+  const stored = () => page.evaluate(() => sessionStorage.getItem("parsehub_admin"));
+  await page.evaluate(() => sessionStorage.setItem("parsehub_admin", "fixture"));
+  await page.route("**/api/admin/keys", route => route.fulfill(failure("密钥列表暂不可用")), { times: 1 });
+  await page.reload();
+  const retry = page.locator("#keys").getByRole("button", { name: "重试" });
+  await retry.waitFor();
+  assert.equal(checks, 1);
+  assert.equal(await stored(), "fixture");
+  assert.match(await page.locator(".platform-card").first().innerText(), /必需/);
+  await page.locator("#platformFilter").selectOption("required");
+  assert.equal(await page.locator(".platform-card:visible").count(), 1);
+  await retry.click();
+  await page.getByText("尚未生成动态 API Key").waitFor();
+  assert.equal(checks, 1);
+  await page.locator("#keyName").fill("草稿");
+  await page.getByRole("link", { name: "热榜", exact: true }).click();
+  await page.getByRole("link", { name: "密钥", exact: true }).click();
+  assert.equal(await page.locator("#keyName").inputValue(), "草稿");
+  await page.route("**/api/admin/status", route => route.abort(), { times: 1 });
+  await page.reload();
+  await page.locator("#retryLogin").waitFor();
+  assert.equal(await stored(), "fixture");
+  await page.locator("#retryLogin").click();
+  await page.locator("#app").waitFor();
+  await page.route("**/api/admin/status", route => route.fulfill({
+    status: 401, json: { ok: false, error: { code: "ADMIN_UNAUTHORIZED", message: "管理员认证失败" } },
+  }), { times: 1 });
+  await page.reload();
+  await page.getByText("管理员认证失败", { exact: true }).waitFor();
+  assert.equal(await stored(), null);
+  await page.locator("#token").fill("fixture");
+  await page.locator("#token").press("Enter");
+  await page.locator("#logoutBtn").click();
+  await page.locator("#login").waitFor();
+  assert.equal(await stored(), null);
+}
+
 async function regions(page) {
   const board = (region, codes = ["US", "JP", "TW"]) => ({
     youtube_selected: region, youtube_regions: codes.map(code => ({ code, label: code })),
@@ -269,7 +320,12 @@ async function video(page) {
   await page.addInitScript(() => sessionStorage.setItem("parsehub_key", "fixture"));
   await page.goto(base + "/parse?input=fixture&autoparse=1");
   await page.locator(".source-line").getByText("视频", {exact: true}).waitFor();
-  await page.locator(".source-line").getByText(author).waitFor();
+  const authorLabel = page.locator(".source-line").getByText(author);
+  await authorLabel.waitFor();
+  await page.getByRole("button", {name: "展开作品信息"}).press("Enter");
+  assert.ok(await authorLabel.evaluate(label => label.scrollWidth <= label.clientWidth));
+  await page.getByRole("button", {name: "收起作品信息"}).click();
+  assert.ok(await authorLabel.evaluate(label => label.scrollWidth > label.clientWidth));
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   const player = page.locator("video").first();
   const quality = page.locator("[data-quality]").first();
@@ -296,6 +352,96 @@ async function video(page) {
   }
 }
 
+async function collections(page) {
+  const clip = { kind: "video", url: base + "/clip.webm", extension: "webm",
+    qualities: [{ label: "原画", url: base + "/clip.webm" }, { label: "备用", url: base + "/alt.mp4", extension: "mp4" }] };
+  const photo = { kind: "image", url: base + "/photo.png", extension: "png" };
+  const pair = { ...photo, kind: "live_photo", paired_video_url: base + "/paired.mov", paired_video_extension: "mov" };
+  await page.route("**/api/v1/resolve", route => {
+    const title = route.request().postDataJSON().input;
+    const media = title === "作品A" ? [photo, clip, pair] : title === "作品B" ? [clip] : [];
+    return route.fulfill(ok({ platform: {name: "测试"}, post: {title, canonical_url: base, content: "正文"}, media }));
+  });
+  await page.goto(base + "/parse?input=作品A");
+  await page.locator("#parseBtn").click();
+  await page.locator("#apiKey").fill("fixture");
+  await page.locator("#apiKey").press("Enter");
+  const direct = page.locator("[data-action=download-selected]");
+  const toggle = page.locator("[data-action=toggle-all]");
+  await toggle.click();
+  assert.ok(await direct.isDisabled());
+  await page.getByRole("checkbox", {name: "选择第 2 项媒体"}).check();
+  await page.getByRole("button", {name: "列表", exact: true}).click();
+  assert.equal(await page.locator(".media-grid").getAttribute("data-layout"), "list");
+  assert.equal(await direct.innerText(), "下载所选（1）");
+  await toggle.click();
+  assert.equal(await direct.innerText(), "下载所选（3）");
+  const quality = page.getByLabel("第 2 项视频画质");
+  await quality.selectOption("1");
+  await page.evaluate(() => {
+    window.downloads = [];
+    HTMLAnchorElement.prototype.click = function () { window.downloads.push([this.href, this.download]); };
+  });
+  await direct.click();
+  await quality.selectOption("0");
+  await page.locator("#input").fill("作品B");
+  await page.locator("#parseBtn").click();
+  await page.getByRole("button", { name: "下载视频" }).waitFor();
+  await page.waitForFunction(() => window.downloads.length >= 4);
+  assert.deepEqual(await page.evaluate(() => window.downloads), [
+    [base + "/photo.png", "作品A_1.png"], [base + "/alt.mp4", "作品A_2.mp4"],
+    [base + "/photo.png", "作品A_3.png"], [base + "/paired.mov", "作品A_3_live.mov"],
+  ]);
+  const zipInputs = [];
+  await page.evaluate(() => sessionStorage.setItem("parsehub_zip_job", "previous"));
+  await page.route("**/api/v1/jobs", route => {
+    zipInputs.push(route.request().postDataJSON().input);
+    return route.fulfill(failure("无法打包"));
+  });
+  await page.getByRole("button", { name: "整部作品 ZIP" }).click();
+  await page.getByRole("button", { name: "重试打包" }).click();
+  await page.getByText("无法打包", {exact: true}).waitFor();
+  assert.deepEqual(zipInputs, ["作品B", "作品B"]);
+  await page.locator("#input").fill("文章");
+  await page.locator("#parseBtn").click();
+  await page.getByRole("heading", {name: "文章"}).waitFor();
+  assert.equal(await direct.count(), 0);
+  assert.ok(await page.getByRole("button", {name: "复制文字"}).isVisible());
+  await page.route("**/api/v1/jobs/previous", route => route.fulfill(ok({ status: "succeeded" })));
+  await page.route("**/api/v1/jobs/previous/download-ticket", route => route.fulfill(ok({ url: base + "/previous.zip" })));
+  await page.getByRole("button", {name: "继续下载"}).click();
+  await page.getByText("ZIP 已交给浏览器下载。").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.downloads.at(-1)), [base + "/previous.zip", ""]);
+  assert.deepEqual(zipInputs, ["作品B", "作品B"]);
+}
+
+async function discovery(page) {
+  const url = "https://www.youtube.com/watch?v=testfixture";
+  const sections = [
+    { platform: "youtube", label: "热门视频", ok: false, fetched_at: Date.now() / 1000 - 7200,
+      items: [{ rank: 1, url, title: "热门作品", cover: base + "/missing.png" }] },
+    { platform: "weibo", label: "微博", ok: true,
+      items: [{ rank: 1, url: "https://s.weibo.com/weibo?q=fixture", title: "热门话题" }] },
+  ];
+  await page.route("**/api/v1/showcase", route => route.fulfill(ok({ sections })));
+  await page.route("**/api/v1/showcase", route => route.fulfill({
+    status: 502, contentType: "text/html", body: "<html>Bad gateway</html>",
+  }), { times: 1 });
+  await page.goto(base + "/");
+  await page.getByText(/HTTP 502/).waitFor();
+  await page.getByRole("button", {name: "重试"}).click();
+  await page.getByText(/更新失败.*2 小时/).waitFor();
+  await page.locator(".rank-card.lead").waitFor({state: "hidden"});
+  assert.equal(await page.getByRole("link", { name: "热门作品", exact: true }).getAttribute("href"), url);
+  const parse = page.getByRole("link", { name: /去解析/ });
+  assert.equal(await parse.count(), 1);
+  await parse.focus();
+  await page.keyboard.press("Enter");
+  await page.waitForURL("**/parse?input=*");
+  assert.equal(await page.locator("#input").inputValue(), url);
+  assert.equal(await page.locator("#keyDialog").isVisible(), false);
+}
+
 async function compatibility(page) {
   // The previously shipped entry modules import both hooks and await the refraction result.
   const body = `
@@ -313,6 +459,7 @@ async function compatibility(page) {
   await page.locator("#keyBtn").click();
   await page.locator("#keyDialog[open]").waitFor();
   await page.locator("#saveKeyBtn").click();
+  assert.ok(await page.locator("#keyDialog").isVisible());
   const status = page.locator("#keyDialog .dialog-status");
   assert.equal(await status.textContent(), "请输入 API Key");
   await page.evaluate(() => {
@@ -340,7 +487,7 @@ async function compatibility(page) {
     page.setDefaultTimeout(12000);
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
-    await ({ admin, regions, glass, compatibility, video })[scenario](page);
+    await ({ admin, session, regions, discovery, glass, compatibility, video, collections })[scenario](page);
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

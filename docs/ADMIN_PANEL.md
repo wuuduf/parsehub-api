@@ -14,8 +14,14 @@ PARSEHUB_ADMIN_DB_PATH=./data/parsehub-admin.db
 
 各平台所需字段和浏览器获取步骤见 [`COOKIE_GUIDE.md`](COOKIE_GUIDE.md)。
 
+## 导航与重试
+
+- 登录后可通过“密钥”“平台配置”“热榜”快速跳转。某个分区加载失败时，在该分区点击“重试”，其他分区仍可使用。
+- 管理员密钥保存在当前标签页的 `sessionStorage`。恢复登录时遇到网络或服务故障，可点击“重试上次登录”。退出或服务器确认管理员密钥无效后需要重新登录。
+
 ## 平台凭据
 
+- 缺少必需 Cookie 的平台优先显示。可按“缺少必需 Cookie”“已配置 Cookie”或“已配置代理”筛选，点击对应行的“编辑”修改配置。
 - 支持为每个平台保存 Cookie 和解析代理。
 - Cookie 和代理均使用由 `PARSEHUB_TOKEN_SECRET` 派生的 Fernet 密钥加密后存入 SQLite。
 - 列表显示 Cookie 配置状态和代理的协议、主机与端口。代理口令和 Cookie 内容只写入。

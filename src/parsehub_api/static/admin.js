@@ -1,5 +1,6 @@
 import { toast, copyTextToClipboard } from "/static/feedback.js";
 import { initTheme } from "/static/theme.js";
+import { esc, fetchData } from "/static/common.js";
 
 initTheme();
 
@@ -10,46 +11,60 @@ const secretDialog = $("secretDialog");
 let adminToken = sessionStorage.getItem("parsehub_admin") || "";
 let platformRows = [];
 let credentialEditor;
-let showcaseRequest = 0;
+const sectionRequests = new Map();
 let regionRevision = 0;
 let regionsDirty = false;
 const pendingCredentials = new Map();
 
 /* ---------- helpers ---------- */
 
-function esc(value) {
-  return String(value ?? "").replace(/[&<>"']/g, (c) => (
-    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
-  ));
-}
-
 function fmt(timestamp) {
   return timestamp ? new Date(timestamp * 1000).toLocaleString() : "从未";
 }
 
 async function api(path, options = {}) {
-  options.headers = { ...(options.headers || {}), "X-Admin-Token": adminToken };
-  if (options.body) options.headers["Content-Type"] = "application/json";
-  const response = await fetch(path, options);
-  let payload;
+  const token = adminToken;
   try {
-    payload = await response.json();
-  } catch {
-    // A reverse proxy returning an HTML error page would otherwise surface a
-    // cryptic JSON parse error; give the caller something actionable.
-    throw new Error(`请求失败：HTTP ${response.status}`);
+    return await fetchData(path, { ...options, headers: { "X-Admin-Token": token } });
+  } catch (error) {
+    if (token === adminToken && error.status === 401 && error.code === "ADMIN_UNAUTHORIZED") {
+      if (token === sessionStorage.getItem("parsehub_admin")) sessionStorage.removeItem("parsehub_admin");
+      adminToken = "";
+      if (!$("app").hidden) logout();
+    }
+    throw error;
   }
-  if (!payload.ok) throw new Error(payload.error?.message || `请求失败：HTTP ${response.status}`);
-  return payload.data;
 }
 
 /* ---------- auth ---------- */
 
-async function login() {
-  adminToken = $("token").value;
-  await api("/api/admin/status");
-  sessionStorage.setItem("parsehub_admin", adminToken);
-  await showApp();
+async function login(restore = false) {
+  if ($("login").hasAttribute("aria-busy")) return;
+  $("login").setAttribute("aria-busy", "true");
+  $("loginError").textContent = "";
+  $("loginBtn").textContent = "验证中";
+  setBusy($("loginBtn"), true);
+  setBusy($("retryLogin"), true);
+  adminToken = restore ? sessionStorage.getItem("parsehub_admin") : $("token").value;
+  try {
+    const status = await api("/api/admin/status");
+    sessionStorage.setItem("parsehub_admin", adminToken);
+    $("token").value = "";
+    $("login").hidden = true;
+    $("app").hidden = false;
+    renderStatus(status);
+    loadKeys();
+    loadPlatforms();
+    loadShowcase();
+  } catch (error) {
+    $("loginError").textContent = error.message;
+    $("retryLogin").hidden = !sessionStorage.getItem("parsehub_admin");
+  } finally {
+    $("login").removeAttribute("aria-busy");
+    $("loginBtn").textContent = "进入管理台";
+    setBusy($("loginBtn"), false);
+    setBusy($("retryLogin"), false);
+  }
 }
 
 function logout() {
@@ -57,17 +72,30 @@ function logout() {
   location.reload();
 }
 
-async function showApp() {
-  $("login").hidden = true;
-  $("app").hidden = false;
-  await Promise.all([loadStatus(), loadKeys(), loadPlatforms(), loadShowcase()]);
+async function loadSection(id, path, render) {
+  const section = $(id);
+  const request = api(path);
+  sectionRequests.set(id, request);
+  section.setAttribute("aria-busy", "true");
+  section.innerHTML = '<span class="muted hint" role="status">正在加载…</span>';
+  try {
+    const data = await request;
+    if (sectionRequests.get(id) === request) render(data);
+  } catch (error) {
+    if (sectionRequests.get(id) !== request) return;
+    section.innerHTML = `<div class="section-error" role="alert">${esc(error.message)}
+      <button class="btn small" type="button">重试</button></div>`;
+    section.querySelector("button").addEventListener("click", () => loadSection(id, path, render));
+  } finally {
+    if (sectionRequests.get(id) === request) {
+      sectionRequests.delete(id);
+      section.removeAttribute("aria-busy");
+    }
+  }
 }
 
-async function loadShowcase() {
-  const request = ++showcaseRequest;
-  try {
-    const data = await api("/api/admin/showcase");
-    if (request !== showcaseRequest) return;
+function loadShowcase() {
+  return loadSection("showcaseList", "/api/admin/showcase", data => {
     $("ytKeyNote").textContent = data.youtube_configured
       ? ""
       : "YouTube 未配置 API Key，暂不展示";
@@ -84,29 +112,33 @@ async function loadShowcase() {
         </div>
       </div>`;
     }).join("");
+    $("regionSettings").hidden = !data.youtube_regions_available?.length;
     if (regionsDirty) return;
     const enabled = new Set(data.youtube_regions_enabled || []);
     $("ytRegions").innerHTML = (data.youtube_regions_available || [])
       .map((r) => `<button class="chip mini ${enabled.has(r.code) ? "active" : ""}" aria-pressed="${enabled.has(r.code)}" data-region="${esc(r.code)}" type="button">${esc(r.label)}</button>`)
       .join("");
-  } catch (error) {
-    if (request !== showcaseRequest) return;
-    $("showcaseList").innerHTML = `<div class="muted">${esc(error.message)}</div>`;
-  }
+  });
 }
 
 /* ---------- status & keys ---------- */
 
-async function loadStatus() {
-  const status = await api("/api/admin/status");
+function loadStatus() {
+  return loadSection("status", "/api/admin/status", renderStatus);
+}
+
+function renderStatus(status) {
   $("status").innerHTML =
-    `支持平台：<b>${status.platform_count}</b><br>` +
-    `动态 Key：<b>${status.api_key_count}</b><br>` +
+    `支持平台：<b>${esc(status.platform_count)}</b><br>` +
+    `动态 Key：<b>${esc(status.api_key_count)}</b><br>` +
     `Redis：<b>${status.redis ? "已启用" : "单机模式"}</b>`;
 }
 
-async function loadKeys() {
-  const rows = await api("/api/admin/keys");
+function loadKeys() {
+  return loadSection("keys", "/api/admin/keys", renderKeys);
+}
+
+function renderKeys(rows) {
   $("keys").innerHTML = rows.length
     ? rows.map((key) => `<div class="item">
         <div>
@@ -156,19 +188,43 @@ async function deleteKey(id) {
 
 /* ---------- platform credentials ---------- */
 
-async function loadPlatforms() {
-  platformRows = await api("/api/admin/credentials");
+function needsCookie(row) {
+  return row.cookie_policy.supported && !row.cookie_configured && row.cookie_policy.required.length > 0;
+}
+
+function loadPlatforms() {
+  $("noPlatforms").hidden = true;
+  $("platformFilter").disabled = true;
+  return loadSection("platforms", "/api/admin/credentials", renderPlatforms);
+}
+
+function renderPlatforms(rows) {
+  $("platformFilter").disabled = false;
+  platformRows = rows.sort((first, second) => Number(needsCookie(second)) - Number(needsCookie(first)));
   $("platforms").innerHTML = platformRows.map((row, index) => {
     return `<div class="platform-card">
-      <div class="top"><div class="name">${esc(row.name)}</div><span class="status"></span></div>
+      <div class="name">${esc(row.name)}</div>
+      <span class="status"></span>
       <div class="muted hint" data-details></div>
-      <div style="margin-top:11px">
-        <button class="btn small" data-credential="${index}" type="button">${row.cookie_policy.supported ? "设置 Cookie / 代理" : "设置代理"}</button>
-      </div>
+      <div class="muted hint" data-updated></div>
+      <button class="btn small" data-credential="${index}" type="button" aria-label="编辑 ${esc(row.name)}">编辑</button>
       <div class="hint" role="status" data-feedback></div>
     </div>`;
   }).join("");
   platformRows.forEach(renderPlatform);
+  filterPlatforms();
+}
+
+function filterPlatforms() {
+  const filter = $("platformFilter").value;
+  let count = 0;
+  platformRows.forEach((row, index) => {
+    const visible = filter === "all" || (filter === "required" && needsCookie(row))
+      || (filter === "configured" && row.cookie_configured) || (filter === "proxy" && row.proxy);
+    platformCard(index).hidden = !visible;
+    if (visible) count++;
+  });
+  $("noPlatforms").hidden = count > 0;
 }
 
 function platformCard(index) {
@@ -188,9 +244,9 @@ function renderPlatform(row, index) {
   const status = card.querySelector(".status");
   status.textContent = label;
   status.classList.toggle("ok", row.cookie_configured);
-  card.querySelector("[data-details]").innerHTML = esc(policy.required.length
-    ? "必需：" + policy.required.join(", ") : policy.supported ? "无硬性必需字段" : "当前解析器不读取 Cookie")
-    + "<br>代理：" + esc(row.proxy || "默认出口");
+  status.classList.toggle("required", needsCookie(row));
+  card.querySelector("[data-details]").textContent = row.proxy || "默认出口";
+  card.querySelector("[data-updated]").textContent = row.updated_at ? `更新于 ${fmt(row.updated_at)}` : "尚未配置";
 }
 
 function openCredential(row) {
@@ -272,6 +328,8 @@ async function changeCredential(method) {
       if (!updated) throw new Error("平台信息缺失");
       platformRows[cardIndex] = updated;
       renderPlatform(updated, cardIndex);
+      filterPlatforms();
+      if (platformCard(cardIndex).hidden) toast(`${name} · ${outcome}`, null);
       if (credentialDialog.open && credentialEditor.row.platform === platform) updateProxyHint(updated);
     } catch {
       feedback.textContent = outcome + "。列表刷新失败，请重新加载页面。";
@@ -312,7 +370,9 @@ function bindAction(id, pendingLabel, action) {
 
 credentialDialog.addEventListener("input", () => { credentialEditor.revision++; });
 
-bindAction("loginBtn", "验证中", login);
+$("loginBtn").addEventListener("click", () => login());
+$("retryLogin").addEventListener("click", () => login(true));
+$("platformFilter").addEventListener("change", filterPlatforms);
 $("logoutBtn").addEventListener("click", logout);
 bindAction("createKeyBtn", "生成中", createKey);
 $("saveCredentialBtn").addEventListener("click", () => changeCredential("PUT"));
@@ -369,11 +429,13 @@ bindAction("saveRegionsBtn", "保存中", async () => {
   const submitted = regionRevision;
   const regions = [...document.querySelectorAll("#ytRegions .chip.active")].map((c) => c.dataset.region);
   await api("/api/admin/showcase/youtube-regions", { method: "PUT", body: JSON.stringify({ regions }) });
-  showcaseRequest++;
-  if (submitted === regionRevision) regionsDirty = false;
   toast("地区已保存，下次刷新生效", null);
-  await api("/api/admin/showcase/refresh", { method: "POST" });
-  await loadShowcase();
+  try {
+    await api("/api/admin/showcase/refresh", { method: "POST" });
+  } finally {
+    if (submitted === regionRevision) regionsDirty = false;
+    await loadShowcase();
+  }
 });
 
 bindAction("refreshShowcaseBtn", "刷新中", async () => {
@@ -384,6 +446,4 @@ bindAction("refreshShowcaseBtn", "刷新中", async () => {
 
 /* ---------- boot ---------- */
 
-if (adminToken) {
-  api("/api/admin/status").then(showApp).catch(() => sessionStorage.removeItem("parsehub_admin"));
-}
+if (adminToken) login(true);

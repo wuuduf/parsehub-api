@@ -1,11 +1,14 @@
 import { toast, copyTextToClipboard } from "/static/feedback.js";
 import { initTheme } from "/static/theme.js";
+import { esc, fetchData, urlAttribute } from "/static/common.js";
+import { createZipTracker, downloadMedia } from "/static/downloads.js";
 
 initTheme();
 
 const $ = (id) => document.getElementById(id);
 const resultBody = $("resultBody");
 const keyDialog = $("keyDialog");
+const zip = createZipTracker(request);
 
 let sourceInput = "";
 let resultData = null;
@@ -14,17 +17,6 @@ let mediaView = "grid";
 
 /* ---------- helpers ---------- */
 
-function esc(value) {
-  return String(value ?? "").replace(/[&<>"']/g, (c) => (
-    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
-  ));
-}
-
-function safeUrl(value) {
-  if (!/^https?:\/\//.test(value || "")) return "";
-  return String(value).replace(/["']/g, (c) => (c === '"' ? "%22" : "%27"));
-}
-
 function size(bytes) {
   if (!bytes) return "";
   const units = ["B", "KB", "MB", "GB"];
@@ -32,10 +24,6 @@ function size(bytes) {
   let value = bytes;
   while (value >= 1024 && index < units.length - 1) { value /= 1024; index += 1; }
   return value.toFixed(index ? 1 : 0) + units[index];
-}
-
-function slug(value) {
-  return String(value || "").replace(/[\\/:*?"<>|]/g, "_").slice(0, 60) || "parsehub";
 }
 
 function kindName(kind) {
@@ -73,22 +61,7 @@ function saveKey() {
 async function request(path, options = {}) {
   const key = getKey();
   if (!key) { openKeyDialog(); throw new Error("请先设置 API Key"); }
-  options.headers = { ...(options.headers || {}), Authorization: `Bearer ${key}` };
-  if (options.body) options.headers["Content-Type"] = "application/json";
-  const response = await fetch(path, options);
-  const contentType = response.headers.get("content-type") || "";
-  if (contentType.includes("application/json")) {
-    const payload = await response.json();
-    if (!payload.ok) {
-      const error = new Error(payload.error.message);
-      error.status = response.status;
-      error.retryAfter = payload.error.details?.retry_after;
-      throw error;
-    }
-    return payload.data;
-  }
-  if (!response.ok) throw new Error(`请求失败：HTTP ${response.status}`);
-  return response;
+  return fetchData(path, { ...options, headers: { Authorization: `Bearer ${key}` } });
 }
 
 /* ---------- parse & render ---------- */
@@ -106,9 +79,11 @@ async function parseLink() {
   button.disabled = true;
   button.setAttribute("aria-busy", "true");
   button.textContent = "解析中";
+  zip.detach();
+  headlineObserver.disconnect();
   $("result").hidden = false;
   resultBody.setAttribute("aria-busy", "true");
-  resultBody.innerHTML = '<div class="skeleton"></div><div style="height:14px"></div><div class="skeleton" style="height:220px"></div>';
+  resultBody.innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
   try {
     resultData = await request("/api/v1/resolve", {
       method: "POST",
@@ -116,86 +91,143 @@ async function parseLink() {
     });
     sourceInput = text;
     renderResult(resultData);
+    document.body.classList.add("resolved");
+    window.scrollTo({ top: 0, behavior: "instant" });
   } catch (error) {
+    document.body.classList.remove("resolved");
     resultBody.innerHTML = `<div class="error-box" role="alert">${esc(error.message)}</div>`;
   } finally {
     button.disabled = false;
     button.removeAttribute("aria-busy");
     resultBody.removeAttribute("aria-busy");
-    button.textContent = "开始解析";
+    button.textContent = document.body.classList.contains("resolved") ? "重新解析" : "开始解析";
   }
+}
+
+function icon(paths) {
+  return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${paths}</svg>`;
+}
+
+function preview(media, index) {
+  if (media.kind === "video") {
+    const source = media.qualities?.[0]?.url || media.url;
+    const poster = urlAttribute(media.thumbnail_url);
+    return `<video data-video="${index}" src="${urlAttribute(source)}" controls playsinline preload="metadata"
+      ${poster ? `poster="${poster}"` : ""} aria-label="第 ${index + 1} 项视频"></video>`;
+  }
+  if (["image", "live_photo", "animation"].includes(media.kind)) {
+    return `<img src="${urlAttribute(media.url)}" ${index ? 'loading="lazy"' : ""} alt="${kindName(media.kind)}预览">`;
+  }
+  return `<a href="${urlAttribute(media.url)}" target="_blank" rel="noopener">打开媒体</a>`;
+}
+
+function qualitySelect(media, index) {
+  if (media.kind !== "video" || !media.qualities?.length) return "";
+  const options = media.qualities.map((quality, position) =>
+    `<option value="${position}">${esc(quality.label)}${quality.filesize ? " · " + size(quality.filesize) : ""}</option>`
+  ).join("");
+  return `<select data-quality="${index}" aria-label="第 ${index + 1} 项视频画质">${options}</select>`;
+}
+
+function dimensions(media) {
+  return media.width && media.height ? `${esc(media.width)} × ${esc(media.height)}` : "";
 }
 
 function mediaCard(media, index) {
-  const dimensions = media.width && media.height ? `${media.width} × ${media.height}` : "";
-  let preview;
-  if (media.kind === "video") {
-    const source = media.qualities?.[0]?.url || media.url;
-    preview = `<video data-video="${index}" src="${safeUrl(source)}" controls playsinline preload="metadata" poster="${safeUrl(media.thumbnail_url || "")}"></video>`;
-  } else if (media.kind === "image" || media.kind === "live_photo" || media.kind === "animation") {
-    preview = `<img src="${safeUrl(media.url)}" loading="lazy" alt="媒体预览">`;
-  } else {
-    preview = `<a href="${safeUrl(media.url)}" target="_blank" rel="noopener">打开媒体</a>`;
-  }
-  const options = media.kind === "video"
-    ? (media.qualities || []).map((quality, n) =>
-        `<option value="${n}">${esc(quality.label)}${quality.filesize ? " · " + size(quality.filesize) : ""}</option>`
-      ).join("")
-    : "";
   return `<article class="media-card glass-card">
-    <div class="preview">${preview}</div>
+    <div class="preview">${preview(media, index)}</div>
     <div class="meta">
-      <div class="meta-left">
-        <input class="check media-check" type="checkbox" checked data-index="${index}" aria-label="选择此媒体">
-        <div>
-          <div class="kind">${kindName(media.kind)} ${index + 1}</div>
-          <div class="dimensions">${dimensions}</div>
-        </div>
-      </div>
-      ${options ? `<select data-quality="${index}" aria-label="选择画质">${options}</select>` : ""}
+      <label class="meta-left">
+        <input class="check media-check" type="checkbox" checked data-index="${index}" aria-label="选择第 ${index + 1} 项媒体">
+        <span><span class="kind">${kindName(media.kind)} ${index + 1}</span>
+          <span class="dimensions">${dimensions(media)}</span></span>
+      </label>
+      ${qualitySelect(media, index)}
     </div>
   </article>`;
 }
 
-function renderResult(data) {
-  const post = data.post;
-  const items = data.media || [];
-  const typeName = { unknown: "未知类型", image: "图片", video: "视频", multimedia: "多媒体", richtext: "富文本" }[post.type] || post.type;
-  let html = `<article class="post-card glass-panel">
-    <div>
-      <h2>${esc(post.title || "未命名内容")}</h2>
-      <div class="source-line"><span>${esc(data.platform.name)}</span>${typeName ? `<span>${esc(typeName)}</span>` : ""}${post.author ? `<span>${esc(post.author)}</span>` : ""}</div>
-      ${post.content ? `<div class="post-content">${esc(post.content)}</div>` : ""}
-    </div>
-    <div class="post-tools">
-      <button class="btn small" data-action="copy" type="button">复制文字</button>
-      <a class="btn small" href="${safeUrl(post.canonical_url)}" target="_blank" rel="noopener">打开原页</a>
-    </div>
-  </article>`;
+const headlineObserver = new ResizeObserver(([entry]) => {
+  const info = entry.target;
+  const toggle = info.nextElementSibling;
+  if (toggle.getAttribute("aria-expanded") === "true") return;
+  const title = info.querySelector("h1");
+  const author = info.querySelector(".source-line span");
+  toggle.hidden = title.scrollHeight <= title.clientHeight && (!author || author.scrollWidth <= author.clientWidth);
+});
 
-  if (!items.length) {
-    html += '<div class="empty glass-card">这个内容没有可下载媒体，可以复制上方文字。</div>';
+function headline(post, platform, mediaCount) {
+  const type = { unknown: "未知类型", image: "图片", video: "视频", multimedia: "多媒体", richtext: "富文本" }[post.type] || post.type;
+  const sources = [post.author, platform.name, mediaCount === 1 ? null : type];
+  return `<header class="headline">
+    <div id="workInfo">
+      <h1>${esc(post.title || "未命名内容")}</h1>
+      <div class="source-line">${sources.filter(Boolean).map(text => `<span>${esc(text)}</span>`).join("")}</div>
+    </div>
+    ${mediaCount ? '<button type="button" data-action="toggle-info" aria-controls="workInfo" aria-expanded="false" hidden>展开作品信息</button>' : ""}
+  </header>`;
+}
+
+function excerpt(post) {
+  const original = urlAttribute(post.canonical_url);
+  return `<div class="excerpt">
+    ${post.content ? `<div class="post-content">${esc(post.content)}</div>` : ""}
+    <div class="post-tools">
+      ${post.content || post.title ? `<button class="btn small" data-action="copy" type="button">${icon('<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 4H3v12h2"/>')}复制文字</button>` : ""}
+      ${original ? `<a class="btn small" href="${original}" target="_blank" rel="noopener">${icon('<path d="M13 4h7v7m0-7L10 14m0-9H4v15h15v-6"/>')}打开原页</a>` : ""}
+    </div>
+  </div>`;
+}
+
+function zipButton() {
+  return `<button class="btn" type="button" data-action="download-zip" title="打包整部作品，不受勾选和画质选择影响">${icon('<path d="M3 7h18v13H3zM2 4h20v3H2zM10 11h4"/>')}整部作品 ZIP</button>`;
+}
+
+function singleFile(media) {
+  const label = media.kind === "image" ? "原图" : kindName(media.kind);
+  const symbol = media.kind === "video" ? '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m10 9 5 3-5 3z"/>'
+    : '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m3 18 5-5 3 3 5-6 5 6"/>';
+  return `<div class="file">
+    <div class="details">${icon(symbol)}<strong>${label}</strong>
+      ${qualitySelect(media, 0) || dimensions(media)}${media.paired_video_url ? " · 含配对视频" : ""}
+    </div>
+    <div class="download">
+      <button class="btn primary" type="button" data-action="download-single">${icon('<path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/>')}下载${media.kind === "live_photo" ? " " : ""}${label}</button>
+      ${zipButton()}
+    </div>
+  </div>`;
+}
+
+function collection(items) {
+  return `<div class="media-head">
+    <h2>媒体 <small>${items.length}</small></h2>
+    <div class="view-switch" role="group" aria-label="媒体视图">
+      ${[["grid", "网格"], ["list", "列表"]].map(([view, label]) =>
+        `<button type="button" data-view="${view}" aria-pressed="${mediaView === view}">${label}</button>`).join("")}
+    </div>
+  </div>
+  <div class="media-grid" data-layout="${mediaView}">${items.map(mediaCard).join("")}</div>
+  <div class="download-bar glass-panel">
+    <button class="btn small" data-action="toggle-all" type="button">取消全选</button>
+    <div class="group">
+      <button class="btn primary" data-action="download-selected" type="button" aria-live="polite">下载所选</button>
+      ${zipButton()}
+    </div>
+  </div>`;
+}
+
+function renderResult({ post, platform, media = [] }) {
+  const single = media.length === 1;
+  const text = headline(post, platform, media.length) + excerpt(post);
+  if (single) {
+    resultBody.innerHTML = `<article class="single-work">
+      <div class="art">${preview(media[0], 0)}</div>${text}${singleFile(media[0])}
+    </article>`;
   } else {
-    html += `<div class="media-head">
-      <h3>媒体 <small>${items.length}</small></h3>
-      <div class="view-switch" role="group" aria-label="媒体视图">
-        ${[["grid", "网格"], ["list", "列表"]].map(([view, label]) =>
-          `<button type="button" data-view="${view}" aria-pressed="${mediaView === view}">${label}</button>`).join("")}
-      </div>
-    </div><div class="media-grid" data-layout="${mediaView}">${items.map((media, index) => mediaCard(media, index)).join("")}</div>
-    <div class="download-bar glass-panel">
-      <div><b id="selectedCount">${items.length}</b> 项已选择</div>
-      <div class="group">
-        <button class="btn small" data-action="toggle-all" type="button">全选 / 取消</button>
-        <button class="btn small" data-action="download-selected" type="button">下载所选</button>
-        <button class="btn primary small" data-action="download-zip" type="button">打包下载</button>
-      </div>
-    </div>`;
+    resultBody.innerHTML = `<article class="post-card glass-panel">${text}</article>${media.length ? collection(media) : ""}`;
+    if (media.length) updateSelected();
   }
-  resultBody.innerHTML = html;
-  updateSelected();
-  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  $("result").scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth", block: "nearest" });
+  if (media.length) headlineObserver.observe($("workInfo"));
 }
 
 /* ---------- selection & downloads ---------- */
@@ -205,8 +237,11 @@ function selectedIndexes() {
 }
 
 function updateSelected() {
-  const counter = $("selectedCount");
-  if (counter) counter.textContent = selectedIndexes().length;
+  const count = selectedIndexes().length;
+  const button = resultBody.querySelector("[data-action=download-selected]");
+  button.textContent = `下载所选（${count}）`;
+  button.disabled = !count;
+  resultBody.querySelector("[data-action=toggle-all]").textContent = count === resultData.media.length ? "取消全选" : "全选";
 }
 
 function toggleAll() {
@@ -227,133 +262,13 @@ function changeQuality(index, value) {
   video.load();
 }
 
-function chosenUrl(index) {
-  const media = resultData.media[index];
-  if (media.kind !== "video") return media.url;
-  const select = resultBody.querySelector(`[data-quality="${index}"]`);
-  return media.qualities?.[Number(select?.value || 0)]?.url || media.url;
-}
-
-async function downloadSelected() {
-  const indexes = selectedIndexes();
-  if (!indexes.length) { toast("请先选择媒体", null); return; }
-  for (const [n, index] of indexes.entries()) {
-    const media = resultData.media[index];
+function downloadSelected(indexes) {
+  const selections = indexes.map(index => {
     const select = resultBody.querySelector(`[data-quality="${index}"]`);
-    const extension = media.qualities?.[Number(select?.value || 0)]?.extension || media.extension || "bin";
-    const base = `${slug(resultData.post.title)}_${index + 1}`;
-    const files = [[chosenUrl(index), `${base}.${extension}`]];
-    if (media.paired_video_url) files.push([media.paired_video_url, `${base}_live.${media.paired_video_extension || "mp4"}`]);
-    for (const [url, name] of files) {
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = name;
-      anchor.click();
-    }
-    if (n < indexes.length - 1) await new Promise((resolve) => setTimeout(resolve, 450));
-  }
-  toast("已发起下载；浏览器可能询问是否允许多个文件", null);
-}
-
-let zipTracking;
-const jobStorage = "parsehub_zip_job";
-
-function jobStatus(message, action, pending = false) {
-  $("jobPanel").hidden = false;
-  $("jobPanel").toggleAttribute("data-pending", pending);
-  if ($("jobMessage").textContent !== message) $("jobMessage").textContent = message;
-  $("resumeJob").hidden = !action;
-  if (action) $("resumeJob").textContent = action;
-}
-
-function waitForZip(ms, signal) {
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const cancel = () => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", cancel);
-      resolve();
-    }, ms);
-    signal.addEventListener("abort", cancel, { once: true });
+    return { index, qualityIndex: Number(select?.value || 0) };
   });
+  if (selections.length) downloadMedia(resultData, selections);
 }
-
-async function zipRequest(path, method, signal) {
-  for (;;) {
-    try {
-      const data = await request(path, { method, signal });
-      signal.throwIfAborted();
-      return data;
-    } catch (error) {
-      if (error.status !== 429) throw error;
-      await waitForZip(1000 * (error.retryAfter || 5), signal);
-    }
-  }
-}
-
-async function pollZip(id, signal) {
-  const path = `/api/v1/jobs/${id}`;
-  let delay = 1000;
-  for (;;) {
-    const state = await zipRequest(path, "GET", signal);
-    if (state.status === "succeeded") {
-      const ticket = await zipRequest(`${path}/download-ticket`, "POST", signal);
-      signal.throwIfAborted();
-      const anchor = document.createElement("a");
-      anchor.href = ticket.url;
-      anchor.download = "";
-      anchor.click();
-      sessionStorage.removeItem(jobStorage);
-      jobStatus("ZIP 已交给浏览器下载。", null);
-      return;
-    }
-    if (["failed", "cancelled", "expired"].includes(state.status)) {
-      sessionStorage.removeItem(jobStorage);
-      throw new Error(state.error || "打包任务已结束，请重新创建。");
-    }
-    jobStatus(state.status === "queued" ? "等待打包…" : `打包中 ${state.completed_files}/${state.total_files}`, null, true);
-    await waitForZip(delay, signal);
-    delay = Math.min(10000, Math.round(delay * 1.5));
-  }
-}
-
-async function trackZip(button, id, input) {
-  zipTracking?.abort();
-  const controller = new AbortController();
-  const { signal } = controller;
-  zipTracking = controller;
-  button.disabled = true;
-  jobStatus(id ? "正在查询打包任务…" : "正在创建打包任务…", null, true);
-  try {
-    if (!id) {
-      const job = await request("/api/v1/jobs", { method: "POST", body: JSON.stringify({ input }), signal });
-      signal.throwIfAborted();
-      id = job.id;
-      sessionStorage.setItem(jobStorage, id);
-    }
-    await pollZip(id, signal);
-  } catch (error) {
-    if (signal.aborted) return;
-    if (id && error.status === 404) sessionStorage.removeItem(jobStorage);
-    jobStatus(error.message, sessionStorage.getItem(jobStorage) ? "继续下载" : null);
-  } finally {
-    if (zipTracking === controller) zipTracking = null;
-    button.disabled = false;
-  }
-}
-
-function createZip(button) {
-  if (sourceInput) return trackZip(button, null, sourceInput);
-}
-
-$("resumeJob").addEventListener("click", () => {
-  const id = sessionStorage.getItem(jobStorage);
-  if (id) trackZip($("resumeJob"), id);
-});
-if (sessionStorage.getItem(jobStorage)) jobStatus("有一个等待下载的打包任务。", "继续下载");
 
 function copyText() {
   return copyTextToClipboard(resultData?.post?.content || resultData?.post?.title || "", "文字已复制", null);
@@ -362,7 +277,11 @@ function copyText() {
 /* ---------- events ---------- */
 
 $("keyBtn").addEventListener("click", openKeyDialog);
-$("saveKeyBtn").addEventListener("click", saveKey);
+$("keyForm").noValidate = true;
+$("keyForm").addEventListener("submit", event => {
+  event.preventDefault();
+  saveKey();
+});
 keyDialog.addEventListener("cancel", () => { resumeParseAfterKey = false; });
 $("cancelKeyBtn").addEventListener("click", () => {
   resumeParseAfterKey = false;
@@ -387,10 +306,15 @@ resultBody.addEventListener("click", (event) => {
   const button = event.target.closest("[data-action]");
   if (!button) return;
   const action = button.dataset.action;
-  if (action === "copy") copyText();
+  if (action === "toggle-info") {
+    const expand = button.getAttribute("aria-expanded") === "false";
+    button.setAttribute("aria-expanded", String(expand));
+    button.textContent = expand ? "收起作品信息" : "展开作品信息";
+  } else if (action === "copy") copyText();
   else if (action === "toggle-all") toggleAll();
-  else if (action === "download-selected") downloadSelected();
-  else if (action === "download-zip") createZip(button);
+  else if (action === "download-selected") downloadSelected(selectedIndexes());
+  else if (action === "download-single") downloadSelected([0]);
+  else if (action === "download-zip") zip.create(button, sourceInput);
 });
 
 resultBody.addEventListener("change", (event) => {

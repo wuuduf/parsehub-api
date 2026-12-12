@@ -63,15 +63,9 @@ async function checkBrowser(browser) {
   await page.locator("#parseBtn[aria-busy=true]:disabled").waitFor();
   await page.locator("#input").press("Control+Enter");
   releaseParse();
-  await page.locator(".media-check").waitFor();
+  await page.getByRole("button", {name: "下载 Live Photo"}).waitFor();
   assert.equal(requests, 1);
-  await page.locator("[data-action=toggle-all]").click();
-  assert.equal(await page.locator("#selectedCount").innerText(), "0");
-  await page.getByRole("button", { name: "列表", exact: true }).click();
-  assert.equal(await page.locator(".media-grid").getAttribute("data-layout"), "list");
-  assert.equal(await page.locator(".media-check").isChecked(), false);
-  await page.getByRole("button", { name: "网格", exact: true }).click();
-  await page.locator(".media-check").check();
+  assert.equal(await page.locator(".media-check, .view-switch, [data-action=toggle-all]").count(), 0);
   await page.screenshot({ path: path.join(output, "desktop.png") });
 
   // Interrupt the first status check after the server has accepted the real job.
@@ -92,7 +86,7 @@ async function checkBrowser(browser) {
   const secondInput = "https://www.xiaohongshu.com/explore/browser-fixture-b";
   await page.locator("#input").fill(secondInput);
   await page.locator("#parseBtn").click();
-  await page.locator(".media-check").waitFor();
+  await page.locator("[data-action=download-zip]").waitFor();
   const creation = page.waitForResponse(response =>
     response.url() === base + "/api/v1/jobs" && response.request().method() === "POST");
   await page.route(new RegExp(`/api/v1/jobs/(?!${firstId}$)job_[a-f0-9]+$`), route => route.abort("aborted"), { times: 1 });

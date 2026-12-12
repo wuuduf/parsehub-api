@@ -26,7 +26,7 @@
 1. 登录目标平台网页版，并确认能正常打开准备解析的作品。
 2. 打开 ParseHub 管理台：`https://你的域名/admin`。
 3. 输入 `PARSEHUB_ADMIN_TOKEN` 登录。
-4. 在“平台 Cookie 与代理”找到对应平台，点击“设置”。
+4. 在“平台 Cookie 与代理”找到对应平台，点击“编辑”。
 5. 将 Cookie Header 粘贴到 Cookie 输入框，例如：
 
    ```text

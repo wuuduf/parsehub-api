@@ -198,7 +198,9 @@ def test_media_limits_and_encoding_over_http():
 
 
 @pytest.mark.skipif(os.getenv("PARSEHUB_TEST_BROWSER") != "1", reason="opt-in Chrome integration")
-@pytest.mark.parametrize("scenario", ["admin", "regions", "glass", "compatibility", "video"])
+@pytest.mark.parametrize(
+    "scenario", ["admin", "session", "regions", "discovery", "glass", "compatibility", "video", "collections"]
+)
 def test_browser_feedback(scenario, tmp_path):
     with local_api(app_with(FakeParseHub())) as url:
         subprocess.run(
