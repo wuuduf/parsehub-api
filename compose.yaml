@@ -7,6 +7,11 @@ services:
       PARSEHUB_REDIS_URL: redis://redis:6379/0
       PARSEHUB_ADMIN_DB_PATH: /data/parsehub-admin.db
       PARSEHUB_JOB_DIR: /data/jobs
+      # 端口只绑定在宿主机 127.0.0.1，经 Docker 转发后容器看到的来源是网桥网关而不是 127.0.0.1，
+      # uvicorn 默认不会信任反向代理的 X-Forwarded-For，所有访客会被当成同一个 IP，
+      # 认证失败锁定和按 IP 限流就会波及所有人。这里信任转发头来取得真实客户端 IP。
+      # 如果把端口改为对外暴露，请改成反向代理的具体地址，否则客户端可以伪造 IP。
+      FORWARDED_ALLOW_IPS: ${PARSEHUB_FORWARDED_ALLOW_IPS:-*}
     ports:
       # Bind to loopback only; Docker port publishing bypasses host firewalls,
       # so never expose the API directly. Put a reverse proxy in front for remote access.

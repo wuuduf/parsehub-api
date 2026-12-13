@@ -168,6 +168,8 @@ sudo systemctl reload caddy
 
 防火墙只放行 `22/80/443`；**不要**对公网开放 `8000`（仅供反代）和 `6379`（Redis 仅容器内网）。
 
+> 💡 Compose 默认让 API 信任反代传来的 `X-Forwarded-For`（`PARSEHUB_FORWARDED_ALLOW_IPS=*`），这样认证失败锁定和按 IP 限流针对的是真实访客，而不是所有人共用的 Docker 网关地址。这依赖两个前提：端口只绑定 `127.0.0.1`，且反代会覆盖客户端自带的 `X-Forwarded-For`（Caddy 默认如此；Nginx 请用 `proxy_set_header X-Forwarded-For $remote_addr;`）。若端口对外暴露，请把该值改为反代的具体 IP。
+
 ### 更新与回滚
 
 ```bash

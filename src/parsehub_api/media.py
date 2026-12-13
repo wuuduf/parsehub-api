@@ -211,6 +211,16 @@ def _response_headers(headers: httpx.Headers, filename: str) -> dict[str, str]:
     }
     result = {key: value for key, value in headers.items() if key.lower() in allowed}
     result["X-Content-Type-Options"] = "nosniff"
+    disposition = "inline"
+    if not _is_media_type(headers.get("content-type")):
+        # The proxy serves upstream bytes from this API's own origin, where the web pages keep
+        # the user's API key and the admin token in browser storage. Never let an upstream
+        # answer render as a document here (HTML, SVG, XML, script, or an untyped body that a
+        # browser would sniff): force a download and give it a script-free sandbox.
+        result = {key: value for key, value in result.items() if key.lower() != "content-type"}
+        result["Content-Type"] = "application/octet-stream"
+        result["Content-Security-Policy"] = "default-src 'none'; sandbox"
+        disposition = "attachment"
     if "content-disposition" not in result:
         ascii_name = (
             "".join(
@@ -220,5 +230,24 @@ def _response_headers(headers: httpx.Headers, filename: str) -> dict[str, str]:
             or "media.bin"
         )
         utf8_name = quote(re.sub(r'[\r\n"\\/]', "_", filename), safe="")
-        result["Content-Disposition"] = f"inline; filename=\"{ascii_name}\"; filename*=UTF-8''{utf8_name}"
+        result["Content-Disposition"] = f"{disposition}; filename=\"{ascii_name}\"; filename*=UTF-8''{utf8_name}"
     return result
+
+
+_SAFE_MEDIA_TYPES = {
+    "application/octet-stream",
+    "binary/octet-stream",
+    "application/mp4",
+    "application/vnd.apple.mpegurl",
+    "application/x-mpegurl",
+}
+
+
+def _is_media_type(content_type: str | None) -> bool:
+    """True for types a browser shows as media or downloads, never runs as a document."""
+    if not content_type:
+        return False
+    mime = content_type.split(";", 1)[0].strip().lower()
+    if mime == "image/svg+xml":
+        return False
+    return mime.startswith(("image/", "video/", "audio/")) or mime in _SAFE_MEDIA_TYPES

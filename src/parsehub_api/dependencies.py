@@ -2,12 +2,22 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import secrets
+import hmac
 from typing import NoReturn
 
 from fastapi import Request
 
 from .errors import APIError
+
+
+def _same_secret(supplied: str, expected: str) -> bool:
+    """Constant-time comparison that also accepts non-ASCII input.
+
+    ``secrets.compare_digest`` raises ``TypeError`` for ``str`` values with
+    non-ASCII characters, which turned a junk header into a 500 and skipped
+    the failed-auth counter. Comparing UTF-8 bytes avoids both.
+    """
+    return hmac.compare_digest(supplied.encode("utf-8", "surrogateescape"), expected.encode("utf-8", "surrogateescape"))
 
 
 def _client_origin(request: Request) -> str:
@@ -45,7 +55,7 @@ async def authorize(request: Request) -> str:
     if scheme.lower() != "bearer" or not token:
         await _reject(request, origin, APIError(401, "UNAUTHORIZED", "缺少有效的 Bearer API Key"))
     principal = await asyncio.to_thread(admin_store.authenticate_api_key, token)
-    static_key = any(secrets.compare_digest(token, key) for key in settings.api_keys)
+    static_key = any(_same_secret(token, key) for key in settings.api_keys)
     if principal is None and not static_key:
         await _reject(request, origin, APIError(401, "UNAUTHORIZED", "缺少有效的 Bearer API Key"))
     await request.app.state.auth_guard.reset(origin)
@@ -82,6 +92,6 @@ async def authorize_admin(request: Request) -> None:
         raise APIError(503, "ADMIN_NOT_CONFIGURED", "服务端尚未配置管理员密钥")
     origin = await _guard_before_auth(request)
     supplied = request.headers.get("X-Admin-Token", "")
-    if not supplied or not secrets.compare_digest(supplied, configured):
+    if not supplied or not _same_secret(supplied, configured):
         await _reject(request, origin, APIError(401, "ADMIN_UNAUTHORIZED", "管理员认证失败"))
     await request.app.state.auth_guard.reset(origin)
