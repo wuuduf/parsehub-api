@@ -371,6 +371,40 @@ class APITest(unittest.TestCase):
         self.assertEqual(partial.status_code, 206)
         self.assertEqual(partial.content, b"2345")
 
+    def test_media_gateway_never_serves_upstream_documents_inline(self):
+        with media_server(b"<script>alert(1)</script>", HTMLMediaHandler) as url:
+            client, _ = make_client(allow_private_media=True)
+            signed, _ = asyncio.run(
+                client.app.state.media_tokens.issue(MediaTarget(url=url, filename="page.html", headers={}))
+            )
+            response = client.get(f"/api/v1/media/{signed}")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "application/octet-stream")
+        self.assertTrue(response.headers["content-disposition"].startswith("attachment;"))
+        self.assertIn("sandbox", response.headers["content-security-policy"])
+
+    def test_media_gateway_keeps_real_media_inline(self):
+        with media_server(b"\x89PNG", PNGMediaHandler) as url:
+            client, _ = make_client(allow_private_media=True)
+            signed, _ = asyncio.run(
+                client.app.state.media_tokens.issue(MediaTarget(url=url, filename="cover.png", headers={}))
+            )
+            response = client.get(f"/api/v1/media/{signed}")
+
+        self.assertEqual(response.headers["content-type"], "image/png")
+        self.assertTrue(response.headers["content-disposition"].startswith("inline;"))
+
+    def test_non_ascii_credentials_are_rejected_instead_of_crashing(self):
+        client, _ = make_client()
+        api = client.get("/api/v1/platforms", headers={"Authorization": b"Bearer \xe9"})
+        admin = client.get("/api/admin/keys", headers={"X-Admin-Token": b"\xe9"})
+
+        self.assertEqual(api.status_code, 401)
+        self.assertEqual(api.json()["error"]["code"], "UNAUTHORIZED")
+        self.assertEqual(admin.status_code, 401)
+        self.assertEqual(admin.json()["error"]["code"], "ADMIN_UNAUTHORIZED")
+
     def test_download_job_builds_zip_and_enforces_owner(self):
         with media_server(b"job-content") as url:
             client, _ = make_client(media_url=url, allow_private_media=True, rate_limit_requests=200)
@@ -418,6 +452,24 @@ class MediaHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/octet-stream")
         self.end_headers()
         self.wfile.write(body)
+
+
+class HTMLMediaHandler(MediaHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(self.body)))
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(self.body)
+
+
+class PNGMediaHandler(MediaHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(self.body)))
+        self.send_header("Content-Type", "image/png")
+        self.end_headers()
+        self.wfile.write(self.body)
 
 
 @contextlib.contextmanager
