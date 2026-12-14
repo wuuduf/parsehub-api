@@ -32,7 +32,7 @@
 
 `/health/live` 检查进程，`/health/ready` 返回平台注册数与熔断状态；配置 Redis 后，就绪检查还会在一秒内探活 Redis。Redis 离线返回 503，恢复后自动恢复服务。Compose 更新脚本等待就绪检查通过。
 
-以用户 Bearer Key 读取 `/metrics`。分平台的 `parsehub_resolve_queue_seconds` 和 `parsehub_parse_seconds` 直方图区分排队和解析耗时。结合缓存命中与错误计数、媒体流中断原因、`parsehub_jobs_queued`、`parsehub_job_downloaded_bytes`（运行中任务已下载的字节数）、`parsehub_job_staged_bytes`（采样时任务目录内所有文件的实际长度之和，含源文件、打包中的 ZIP、待清理文件及保留 ZIP）和 `parsehub_job_artifact_bytes`（已登记的本地保留 ZIP，属于暂存占用的一部分）定位瓶颈。多个进程共享同一目录时，任务指标描述同一个队列。
+`/metrics` 只对运维开放：带管理员 `X-Admin-Token`，或以 `Authorization: Bearer <PARSEHUB_METRICS_TOKEN>` 读取（适合 Prometheus 的 `authorization.credentials`）。用户 API Key 会得到 403 `METRICS_FORBIDDEN`，且不计入认证失败锁定；两个密钥都未配置时返回 503。分平台的 `parsehub_resolve_queue_seconds` 和 `parsehub_parse_seconds` 直方图区分排队和解析耗时。结合缓存命中与错误计数、媒体流中断原因、`parsehub_jobs_queued`、`parsehub_job_downloaded_bytes`（运行中任务已下载的字节数）、`parsehub_job_staged_bytes`（采样时任务目录内所有文件的实际长度之和，含源文件、打包中的 ZIP、待清理文件及保留 ZIP）和 `parsehub_job_artifact_bytes`（已登记的本地保留 ZIP，属于暂存占用的一部分）定位瓶颈。多个进程共享同一目录时，任务指标描述同一个队列。
 
 ## S3 与备份
 

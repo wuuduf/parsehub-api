@@ -314,7 +314,7 @@ curl -L -o media.zip https://你的域名/api/v1/jobs/<job_id>/download -H 'Auth
 | GET/DELETE | `/api/v1/jobs/{id}` | Bearer | 查询 / 取消任务 |
 | POST | `/api/v1/jobs/{id}/download-ticket` | Bearer | 换取仅对该任务有效的两分钟下载 Cookie |
 | GET | `/api/v1/jobs/{id}/download` | Bearer 或下载 Cookie | 下载 ZIP 或重定向到 S3 预签名地址 |
-| GET | `/metrics` | Bearer | Prometheus 文本指标 |
+| GET | `/metrics` | `X-Admin-Token` 或指标密钥 | Prometheus 文本指标（用户 Key 返回 403） |
 | GET | `/health/live`、`/health/ready` | 无 | 存活 / 就绪探针 |
 | GET | `/`、`/discover` | 无 | 发现页（各平台热榜，公开只读） |
 | GET | `/parse`、`/admin` | 页面内鉴权 | 用户解析页 / 管理后台 |

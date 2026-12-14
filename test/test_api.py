@@ -279,6 +279,53 @@ class APITest(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json()["error"]["code"], "ADMIN_UNAUTHORIZED")
 
+    def test_metrics_is_admin_only(self):
+        client, _ = make_client()
+
+        user = client.get("/metrics", headers={"Authorization": "Bearer test-key"})
+        self.assertEqual(user.status_code, 403)
+        self.assertEqual(user.json()["error"]["code"], "METRICS_FORBIDDEN")
+
+        dynamic_key = client.post(
+            "/api/admin/keys", headers={"X-Admin-Token": "admin-test-token"}, json={"name": "phone"}
+        ).json()["data"]["api_key"]
+        dynamic = client.get("/metrics", headers={"Authorization": f"Bearer {dynamic_key}"})
+        self.assertEqual(dynamic.status_code, 403)
+
+        for headers in ({}, {"Authorization": "Bearer wrong"}, {"X-Admin-Token": "wrong"}):
+            response = client.get("/metrics", headers=headers)
+            self.assertEqual(response.status_code, 401)
+            self.assertEqual(response.json()["error"]["code"], "METRICS_UNAUTHORIZED")
+
+        # The admin token is accepted only in its own header, not as a Bearer user key.
+        self.assertEqual(client.get("/metrics", headers={"Authorization": "Bearer admin-test-token"}).status_code, 401)
+
+        admin = client.get("/metrics", headers={"X-Admin-Token": "admin-test-token"})
+        self.assertEqual(admin.status_code, 200)
+        self.assertIn("parsehub_uptime_seconds", admin.text)
+
+    def test_metrics_token_lets_a_scraper_read_metrics(self):
+        client, _ = make_client(admin_token="", metrics_token="scrape-secret")
+
+        scraper = client.get("/metrics", headers={"Authorization": "Bearer scrape-secret"})
+        self.assertEqual(scraper.status_code, 200)
+        self.assertIn("parsehub_uptime_seconds", scraper.text)
+        self.assertEqual(client.get("/metrics", headers={"Authorization": "Bearer test-key"}).status_code, 403)
+
+    def test_metrics_without_operator_secret_is_disabled(self):
+        client, _ = make_client(admin_token="")
+
+        response = client.get("/metrics", headers={"Authorization": "Bearer test-key"})
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["error"]["code"], "METRICS_NOT_CONFIGURED")
+
+    def test_metrics_user_key_does_not_lock_out_origin(self):
+        client, _ = make_client()
+
+        for _ in range(25):
+            self.assertEqual(client.get("/metrics", headers={"Authorization": "Bearer test-key"}).status_code, 403)
+        self.assertEqual(client.get("/api/v1/platforms", headers={"Authorization": "Bearer test-key"}).status_code, 200)
+
     def test_health_is_public_and_has_request_id(self):
         client, _ = make_client()
         response = client.get("/health/live")
