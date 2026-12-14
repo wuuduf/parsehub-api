@@ -23,6 +23,9 @@
 
 ### 安全
 
+- **`/metrics` 改为仅运维可读**：此前任何用户 API Key 都能读取运营指标。现在需要管理员 `X-Admin-Token`，
+  或新增的 `PARSEHUB_METRICS_TOKEN`（`Authorization: Bearer`，供 Prometheus 等抓取器使用）。用户 Key 返回 403
+  `METRICS_FORBIDDEN` 且不计入认证失败锁定。**升级注意**：若有抓取器用用户 Key 读 `/metrics`，请改用上述密钥。
 - **修复 SSRF DNS rebinding**：媒体网关与打包任务不再「校验主机名后按主机名重新连接」。
   新增 `netguard.open_stream`，解析一次并把连接锁定到已校验的公网 IP（连接 IP + 保留
   Host 头与 TLS SNI），重定向每一跳同样校验并锁定 IP。

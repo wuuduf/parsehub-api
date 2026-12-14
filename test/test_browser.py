@@ -172,7 +172,10 @@ def test_media_limits_and_encoding_over_http():
                 super().do_GET()
 
     parser = FakeParseHub()
-    with media_server(body, StreamSource) as origin, local_api(app_with(parser, media_max_bytes=limit)) as base:
+    with (
+        media_server(body, StreamSource) as origin,
+        local_api(app_with(parser, media_max_bytes=limit, metrics_token="metrics-secret")) as base,
+    ):
         with httpx.Client(base_url=base, trust_env=False) as client:
 
             def resolve(mode):
@@ -194,7 +197,8 @@ def test_media_limits_and_encoding_over_http():
                 first_chunk_read.set()
                 with pytest.raises(httpx.RemoteProtocolError):
                     list(stream)
-            assert 'reason="size_limit"' in client.get("/metrics", headers=AUTH).text
+            metrics = client.get("/metrics", headers={"Authorization": "Bearer metrics-secret"})
+            assert 'reason="size_limit"' in metrics.text
 
 
 @pytest.mark.skipif(os.getenv("PARSEHUB_TEST_BROWSER") != "1", reason="opt-in Chrome integration")

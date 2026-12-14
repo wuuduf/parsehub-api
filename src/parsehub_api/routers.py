@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse, Response
 from redis.exceptions import RedisError
 
-from .dependencies import authorize, authorize_work
+from .dependencies import authorize, authorize_metrics, authorize_work
 from .errors import APIError
 from .media import MediaFiles, MediaTarget
 from .schemas import JobCreateRequest, ResolveRequest
@@ -205,7 +205,7 @@ async def download_job(job_id: str, request: Request) -> Response:
     return FileResponse(job.output_path, media_type="application/zip", filename=f"{job.id}.zip")
 
 
-@router.get("/metrics", tags=["operations"], dependencies=[Depends(authorize)])
+@router.get("/metrics", tags=["operations"], dependencies=[Depends(authorize_metrics)])
 async def metrics(request: Request) -> PlainTextResponse:
     gauges = "".join(f"parsehub_{name} {value}\n" for name, value in (await request.app.state.jobs.gauges()).items())
     return PlainTextResponse(await request.app.state.metrics.render() + gauges, media_type="text/plain; version=0.0.4")

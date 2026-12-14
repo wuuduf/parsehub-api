@@ -70,6 +70,7 @@ class Settings:
     s3_endpoint: str | None = None
     s3_region: str = "us-east-1"
     admin_token: str = ""
+    metrics_token: str = ""
     admin_db_path: str = "./data/parsehub-admin.db"
 
     @classmethod
@@ -113,5 +114,6 @@ class Settings:
             s3_endpoint=os.getenv("PARSEHUB_S3_ENDPOINT") or None,
             s3_region=os.getenv("PARSEHUB_S3_REGION", "us-east-1"),
             admin_token=os.getenv("PARSEHUB_ADMIN_TOKEN", ""),
+            metrics_token=os.getenv("PARSEHUB_METRICS_TOKEN", ""),
             admin_db_path=os.getenv("PARSEHUB_ADMIN_DB_PATH", "./data/parsehub-admin.db"),
         )

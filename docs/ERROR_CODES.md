@@ -25,11 +25,14 @@
 |-----:|------|------|:---------:|
 | 401 | `UNAUTHORIZED` | 缺少有效的 Bearer API Key | 否 |
 | 401 | `ADMIN_UNAUTHORIZED` | 管理员 `X-Admin-Token` 认证失败 | 否 |
+| 401 | `METRICS_UNAUTHORIZED` | `/metrics` 缺少有效的管理员密钥或指标密钥 | 否 |
+| 403 | `METRICS_FORBIDDEN` | 用户 API Key 无权读取 `/metrics` | 否 |
 | 429 | `AUTH_LOCKED` | 同一来源认证失败过多，已临时锁定（`details.retry_after` 秒） | 是 |
 | 429 | `RATE_LIMITED` | 请求过于频繁（API Key 限流或媒体网关按 IP 限流，`details.retry_after` 秒） | 是 |
 | 429 | `DAILY_QUOTA_EXCEEDED` | 当日请求额度已用完 | 否 |
 | 503 | `AUTH_NOT_CONFIGURED` | 服务端未配置任何 API Key | 否 |
 | 503 | `ADMIN_NOT_CONFIGURED` | 服务端未配置 `PARSEHUB_ADMIN_TOKEN` | 否 |
+| 503 | `METRICS_NOT_CONFIGURED` | 未配置 `PARSEHUB_ADMIN_TOKEN` 或 `PARSEHUB_METRICS_TOKEN`，`/metrics` 关闭 | 否 |
 
 ## 解析
 

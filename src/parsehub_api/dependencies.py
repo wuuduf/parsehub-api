@@ -95,3 +95,34 @@ async def authorize_admin(request: Request) -> None:
     if not supplied or not _same_secret(supplied, configured):
         await _reject(request, origin, APIError(401, "ADMIN_UNAUTHORIZED", "管理员认证失败"))
     await request.app.state.auth_guard.reset(origin)
+
+
+async def _is_api_key(request: Request, token: str) -> bool:
+    if any(_same_secret(token, key) for key in request.app.state.settings.api_keys):
+        return True
+    return await asyncio.to_thread(request.app.state.admin_store.authenticate_api_key, token) is not None
+
+
+async def authorize_metrics(request: Request) -> None:
+    """Operator-only access to ``/metrics``.
+
+    Accepts the admin token in ``X-Admin-Token`` or, for Prometheus-style
+    scrapers, ``Authorization: Bearer <PARSEHUB_METRICS_TOKEN>``. A valid user
+    API key gets 403 without counting as a failed login, so a scraper left on
+    an old user key cannot lock its own IP out of the normal API.
+    """
+    settings = request.app.state.settings
+    if not settings.admin_token and not settings.metrics_token:
+        raise APIError(503, "METRICS_NOT_CONFIGURED", "服务端尚未配置管理员密钥或指标密钥")
+    origin = await _guard_before_auth(request)
+    supplied_admin = request.headers.get("X-Admin-Token", "")
+    scheme, _, bearer = request.headers.get("Authorization", "").partition(" ")
+    bearer = bearer if scheme.lower() == "bearer" else ""
+    admin_ok = bool(settings.admin_token and supplied_admin and _same_secret(supplied_admin, settings.admin_token))
+    metrics_ok = bool(settings.metrics_token and bearer and _same_secret(bearer, settings.metrics_token))
+    if admin_ok or metrics_ok:
+        await request.app.state.auth_guard.reset(origin)
+        return
+    if bearer and not supplied_admin and await _is_api_key(request, bearer):
+        raise APIError(403, "METRICS_FORBIDDEN", "指标仅对管理员开放，用户 API Key 无权读取")
+    await _reject(request, origin, APIError(401, "METRICS_UNAUTHORIZED", "缺少有效的管理员或指标密钥"))
