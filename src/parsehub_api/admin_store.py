@@ -24,6 +24,14 @@ class APIKeyPrincipal:
     daily_quota: int | None
 
 
+class CredentialUnreadableError(Exception):
+    """A stored credential can no longer be decrypted (e.g. ``PARSEHUB_TOKEN_SECRET`` changed)."""
+
+    def __init__(self, platform: str) -> None:
+        super().__init__(f"stored proxy for {platform} cannot be decrypted")
+        self.platform = platform
+
+
 @dataclass(frozen=True, slots=True)
 class PlatformCredential:
     platform: str
@@ -196,7 +204,9 @@ class AdminStore:
             if ":" in host:
                 host = f"[{host}]"
             return f"{parsed.scheme}://{host}" + (f":{parsed.port}" if parsed.port else "")
-        except (ValueError, InvalidToken):
+        except InvalidToken:
+            return "无法解密，请重新保存"
+        except ValueError:
             return "已配置"
 
     def clear_credential(self, platform: str) -> None:
@@ -218,7 +228,13 @@ class AdminStore:
                 cookie = self._fernet.decrypt(row["cookie_ciphertext"].encode()).decode()
             except InvalidToken:
                 cookie = None
-        return PlatformCredential(platform, cookie, self._decrypt_proxy(row["proxy"]), row["updated_at"])
+        try:
+            proxy = self._decrypt_proxy(row["proxy"])
+        except InvalidToken as exc:
+            # Unlike a lost cookie, silently dropping a configured proxy would send
+            # requests out directly, so refuse instead and let the operator re-save it.
+            raise CredentialUnreadableError(platform) from exc
+        return PlatformCredential(platform, cookie, proxy, row["updated_at"])
 
     def get_showcase_config(self, platforms: list[str], default_limit: int = 12) -> dict[str, dict]:
         """Merge stored showcase config over defaults (all platforms enabled by default)."""

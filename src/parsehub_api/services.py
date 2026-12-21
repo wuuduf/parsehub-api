@@ -16,7 +16,7 @@ from parsehub.errors import ParseError, UnknownPlatform
 from parsehub.types import AniRef, ImageRef, LivePhotoRef, VideoRef
 from parsehub.utils.helpers import match_url
 
-from .admin_store import AdminStore, PlatformCredential
+from .admin_store import AdminStore, CredentialUnreadableError, PlatformCredential
 from .cache import CacheProtocol
 from .circuit import CircuitBreaker
 from .errors import APIError
@@ -57,7 +57,13 @@ class ResolverService:
     async def resolve(self, text: str, *, include_content: bool) -> tuple[dict[str, Any], bool]:
         detected = self.parser.get_platform(text)
         platform_id = detected.id if detected else "unknown"
-        credential = await asyncio.to_thread(self.admin_store.get_credential, platform_id)
+        try:
+            credential = await asyncio.to_thread(self.admin_store.get_credential, platform_id)
+        except CredentialUnreadableError as exc:
+            await self.metrics.increment("resolve_total", platform=platform_id, result="proxy_unreadable")
+            raise APIError(
+                503, "PLATFORM_PROXY_UNREADABLE", "该平台的代理配置无法解密，请管理员在后台重新保存代理"
+            ) from exc
         credential_fingerprint = hashlib.sha256(
             f"{credential.cookie or ''}\0{credential.proxy or ''}".encode()
         ).hexdigest()
