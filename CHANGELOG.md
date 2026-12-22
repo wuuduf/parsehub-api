@@ -51,6 +51,10 @@
 - GitHub Actions 全部 pin 到 commit SHA；CI 增加 `ruff format --check`。
 - 生产 Compose 提示 pin 镜像版本/digest；开发 Compose 端口绑定改为 `127.0.0.1`。
 - 为 `requests`、`yt-dlp` 补充版本下限。
+- **锁文件安全更新**：升级 `uv.lock` 中带已知漏洞的依赖：Pillow 12.3.0 → 13.0.0（解析下载的图片时用到）、
+  cryptography 49.0.0 → 50.0.2、urllib3 2.7.0 → 2.8.1、soupsieve 2.8.4 → 4.1.6、filelock 3.29.5 → 4.7.0、
+  anyio 4.14.1 → 4.16.0、brotli 1.2.0 → 1.2.1、certifi 2026.6.17 → 2026.11.20；
+  charset-normalizer 3.4.8 已被上游撤回（yanked），一并升到 3.5.3。`pyproject.toml` 不变。
 
 ### 前端
 
