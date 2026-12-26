@@ -8,6 +8,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from ..utils.helpers import UA
+from ..utils.tls import shared_ssl_context
 
 
 class Pipix:
@@ -15,7 +16,7 @@ class Pipix:
         self.proxy = proxy
 
     async def parse(self, t_url: str) -> "PipixPost":
-        async with httpx.AsyncClient(proxy=self.proxy) as client:
+        async with httpx.AsyncClient(proxy=self.proxy, verify=shared_ssl_context()) as client:
             resp = await client.get(t_url, headers={"User-Agent": UA})
             resp.raise_for_status()
             return self._parse_data(resp.text)

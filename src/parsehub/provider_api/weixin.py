@@ -8,6 +8,7 @@ from markdownify import MarkdownConverter
 
 from ..types import ParseError
 from ..utils.helpers import UA
+from ..utils.tls import shared_ssl_context
 
 
 class WXConverter(MarkdownConverter):
@@ -32,7 +33,7 @@ class WX:
 
     @staticmethod
     async def parse(url: str, proxy: str | None = None) -> "WX":
-        async with httpx.AsyncClient(proxy=proxy) as client:
+        async with httpx.AsyncClient(proxy=proxy, verify=shared_ssl_context()) as client:
             response = await client.get(url, headers={"User-Agent": UA})
             html = response.text
             return WX._parse_html(html)

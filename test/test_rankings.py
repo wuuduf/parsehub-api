@@ -26,14 +26,16 @@ class BilibiliParseTest(unittest.TestCase):
         self.assertEqual(len(items), 1)
         it = items[0]
         self.assertEqual(it.url, "https://www.bilibili.com/video/BV1LR336sEFX")
-        self.assertEqual(it.cover_url, "https://i0.hdslb.com/x.jpg")
+        self.assertEqual(it.cover_url, "https://i0.hdslb.com/x.jpg@640w_400h_1c.webp")
         self.assertEqual(it.author_name, "极客湾")
         self.assertEqual(it.author_avatar_url, "https://i1.hdslb.com/f.jpg")
         self.assertEqual(it.media_headers.get("Referer"), "https://www.bilibili.com/")
 
     def test_limit(self):
         payload = {"data": {"list": [{"bvid": f"BV{i}", "title": str(i)} for i in range(30)]}}
-        self.assertEqual(len(bilibili.parse(payload, 5)), 5)
+        items = bilibili.parse(payload, 5)
+        self.assertEqual(len(items), 5)
+        self.assertIsNone(items[0].cover_url)
 
 
 class ZhihuParseTest(unittest.TestCase):

@@ -82,17 +82,19 @@ class MediaTokenStore:
             self._purge_locked()
             return self._issue_locked(target)
 
-    def _issue_locked(self, target: MediaTarget) -> tuple[str, int]:
-        token, token_id, expires = issue_token(self.secret, self.ttl)
+    def _issue_locked(self, target: MediaTarget, subject: str | None = None) -> tuple[str, int]:
+        token, token_id, expires = issue_token(self.secret, self.ttl, subject)
+        self._targets.pop(token_id, None)  # a reissued token moves to the back of the eviction order
         if len(self._targets) >= self.max_items:
             self._targets.pop(next(iter(self._targets)))
         self._targets[token_id] = (float(expires), target)
         return token, expires
 
     async def issue_many(self, targets: list[MediaTarget]) -> list[str]:
+        """Issue tokens for a shared public list; a target keeps its token for ``REUSE_WINDOW``."""
         async with self._lock:
             self._purge_locked()
-            return [self._issue_locked(target)[0] for target in targets]
+            return [self._issue_locked(target, dump_target(target))[0] for target in targets]
 
     async def resolve(self, token: str) -> MediaTarget:
         token_id = verify_token(self.secret, token)

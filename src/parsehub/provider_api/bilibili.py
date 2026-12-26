@@ -12,6 +12,8 @@ from typing import Any, cast
 
 import httpx
 
+from ..utils.tls import shared_ssl_context
+
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36"
 )
@@ -153,7 +155,9 @@ class BiliAPI:
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None or getattr(self._client, "is_closed", False):
-            self._client = httpx.AsyncClient(proxy=self.proxy, headers=self.headers, cookies=self.cookie)
+            self._client = httpx.AsyncClient(
+                proxy=self.proxy, headers=self.headers, cookies=self.cookie, verify=shared_ssl_context()
+            )
         return self._client
 
     async def aclose(self):
@@ -536,7 +540,7 @@ class BiliWbiSigner:
     @staticmethod
     async def fetch_wbi_keys() -> tuple[str, str]:
         """获取最新的 img_key 和 sub_key"""
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context()) as client:
             try:
                 resp = await client.get(
                     "https://api.bilibili.com/x/web-interface/nav",

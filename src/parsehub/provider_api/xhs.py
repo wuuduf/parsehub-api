@@ -10,6 +10,8 @@ from typing import Any, cast
 import httpx
 from bs4 import BeautifulSoup
 
+from ..utils.tls import shared_ssl_context
+
 
 class XHSAPI:
     def __init__(self, proxy: str | None = None, cookie: dict | None = None):
@@ -17,7 +19,7 @@ class XHSAPI:
         self.cookie = cookie
 
     async def __fetch_html(self, url: str) -> str:
-        async with httpx.AsyncClient(proxy=self.proxy, cookies=self.cookie) as client:
+        async with httpx.AsyncClient(proxy=self.proxy, cookies=self.cookie, verify=shared_ssl_context()) as client:
             return (await client.get(url, timeout=30)).text
 
     @staticmethod

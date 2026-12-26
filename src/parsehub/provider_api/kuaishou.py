@@ -5,6 +5,7 @@ import httpx
 
 from .. import ParseError
 from ..utils.helpers import UA
+from ..utils.tls import shared_ssl_context
 
 
 class KuaiShouAPI:
@@ -107,7 +108,9 @@ class KuaiShouAPI:
         }
         """,
         }
-        async with httpx.AsyncClient(proxy=self.proxy, headers=self.headers, cookies=self.cookie) as client:
+        async with httpx.AsyncClient(
+            proxy=self.proxy, headers=self.headers, cookies=self.cookie, verify=shared_ssl_context()
+        ) as client:
             response = await client.post(self.api_url, json=body)
             response.raise_for_status()
             raw_data = response.json()

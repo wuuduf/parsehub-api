@@ -11,6 +11,7 @@ from loguru import logger
 
 from ..types import ParseError
 from ..utils.helpers import UA
+from ..utils.tls import shared_ssl_context
 
 
 class Twitter:
@@ -63,7 +64,7 @@ class Twitter:
             "fieldToggles": '{"withArticleRichContentState":true,"withArticlePlainText":false}',
         }
 
-        async with httpx.AsyncClient(proxy=self.proxy) as client:
+        async with httpx.AsyncClient(proxy=self.proxy, verify=shared_ssl_context()) as client:
             response = await client.get(
                 "https://api.twitter.com/graphql/kPLTRmMnzbPTv70___D06w/TweetResultByRestId",
                 params=params,

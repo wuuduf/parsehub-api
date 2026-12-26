@@ -8,6 +8,8 @@ from typing import Any, cast
 
 import httpx
 
+from ..utils.tls import shared_ssl_context
+
 
 class InstagramAPIError(RuntimeError):
     """Instagram 接口请求或响应解析失败。"""
@@ -368,6 +370,7 @@ class InstagramAPI:
             headers=headers,
             proxy=self.proxy,
             timeout=self.timeout,
+            verify=shared_ssl_context(),
         )
 
 

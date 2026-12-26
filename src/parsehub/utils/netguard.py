@@ -27,10 +27,14 @@ import asyncio
 import ipaddress
 import socket
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from urllib.parse import urljoin, urlsplit
 
 import httpcore
 import httpx
+
+from .tls import shared_ssl_context
 
 
 class OutboundError(Exception):
@@ -44,20 +48,23 @@ class OutboundError(Exception):
 MAX_REDIRECTS = 6
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 
+DNS_TIMEOUT = 5.0
+# getaddrinfo blocks its thread for as long as the resolver takes and cannot be interrupted.
+# On the event loop's small default pool a few slow lookups would also stall every other
+# asyncio.to_thread() caller, including API key checks, so lookups get their own threads.
+_dns_executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="dns")
+
 
 class BlockedAddressError(Exception):
     """Raised inside the network backend when a host resolves to a non-public address."""
 
 
 async def _resolve_public_addresses(hostname: str, port: int | None, scheme: str) -> list[str]:
+    lookup = partial(socket.getaddrinfo, hostname, port or (443 if scheme == "https" else 80), type=socket.SOCK_STREAM)
     try:
-        infos = await asyncio.to_thread(
-            socket.getaddrinfo,
-            hostname,
-            port or (443 if scheme == "https" else 80),
-            type=socket.SOCK_STREAM,
-        )
-    except socket.gaierror as exc:
+        async with asyncio.timeout(DNS_TIMEOUT):
+            infos = await asyncio.get_running_loop().run_in_executor(_dns_executor, lookup)
+    except (socket.gaierror, TimeoutError) as exc:
         raise OutboundError(502, "MEDIA_DNS_FAILED", "媒体域名解析失败", retryable=True) from exc
     addresses: list[str] = []
     for info in infos:
@@ -108,6 +115,8 @@ class _PinningBackend(httpcore.AnyIOBackend):
         except TimeoutError as exc:
             raise httpcore.ConnectTimeout() from exc
         except OutboundError as exc:
+            if exc.retryable:  # the lookup failed; the address was not rejected by policy
+                raise httpcore.ConnectError(str(exc)) from exc
             raise BlockedAddressError(host) from exc
         raise httpcore.ConnectError("No resolved addresses")
 
@@ -128,8 +137,8 @@ def guarded_client(*, timeout: int, proxy: str | None = None, allow_private: boo
     With a proxy set (trusted egress) or allow_private (dev), returns a plain client.
     """
     if proxy or allow_private:
-        return httpx.AsyncClient(timeout=timeout, follow_redirects=False, proxy=proxy)
-    transport = httpx.AsyncHTTPTransport(retries=0)
+        return httpx.AsyncClient(timeout=timeout, follow_redirects=False, proxy=proxy, verify=shared_ssl_context())
+    transport = httpx.AsyncHTTPTransport(retries=0, verify=shared_ssl_context())
     transport._pool._network_backend = _PinningBackend()
     return httpx.AsyncClient(transport=transport, timeout=timeout, follow_redirects=False)
 

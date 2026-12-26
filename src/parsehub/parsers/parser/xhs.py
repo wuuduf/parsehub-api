@@ -17,6 +17,7 @@ from ...types import (
     VideoParseResult,
     VideoRef,
 )
+from ...utils.tls import shared_ssl_context
 from ..base import BaseParser
 
 
@@ -47,7 +48,7 @@ class XHSParser(BaseParser):
                 )
             case XHSPostType.IMAGE:
                 media_list = result.media or []
-                async with httpx.AsyncClient(proxy=self.proxy) as client:
+                async with httpx.AsyncClient(proxy=self.proxy, verify=shared_ssl_context()) as client:
                     slots = asyncio.Semaphore(4)
                     photos = await asyncio.gather(*(self._photo(item, client, slots) for item in media_list))
 

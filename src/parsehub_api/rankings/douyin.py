@@ -6,6 +6,7 @@ from urllib.parse import quote, urlencode
 import httpx
 
 from parsehub.provider_api.douyin import ABogus
+from parsehub.utils.tls import shared_ssl_context
 
 from .base import DEFAULT_UA, FetchContext, RankItem
 
@@ -70,7 +71,9 @@ async def fetch(ctx: FetchContext) -> list[RankItem]:
     headers = {"User-Agent": DEFAULT_UA, "Referer": "https://www.douyin.com/hot", "Accept": "application/json"}
     if ctx.cookie:
         headers["Cookie"] = ctx.cookie
-    async with httpx.AsyncClient(timeout=15, follow_redirects=True, proxy=ctx.proxy) as client:
+    async with httpx.AsyncClient(
+        timeout=15, follow_redirects=True, proxy=ctx.proxy, verify=shared_ssl_context()
+    ) as client:
         response = await client.get(url, headers=headers)
         response.raise_for_status()
         return parse(response.json(), ctx.limit)

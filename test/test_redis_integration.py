@@ -19,6 +19,7 @@ from test_delivery import AUTH, app_with
 from parsehub_api.distributed import RedisMediaTokenStore
 from parsehub_api.media import MediaTarget, MediaTokenStore
 from parsehub_api.rankings import PROVIDERS, RankItem
+from parsehub_api.signing import REUSE_WINDOW
 
 
 def docker(*args):
@@ -74,6 +75,10 @@ def test_redis_recovery_and_adapter_contract():
                 for store in [MediaTokenStore("fixture", 30), RedisMediaTokenStore(redis, "fixture", 30)]:
                     issued = await store.issue_many(targets)
                     assert [await store.resolve(t) for t in issued] == targets
+                    assert await store.issue_many(targets) == issued
+                keys = [key async for key in redis.scan_iter("parsehub:media:*")]
+                assert len(keys) == len(targets)
+                assert all([30 < await redis.ttl(key) <= 30 + REUSE_WINDOW for key in keys])
 
         async def shared_showcase():
             a, b = [
