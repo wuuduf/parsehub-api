@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import io
+import sqlite3
 import tempfile
 import threading
 import time
@@ -242,6 +243,35 @@ class APITest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(parser.last_parse_kwargs["cookie"], "session=top-secret")
         self.assertEqual(parser.last_parse_kwargs["proxy"], "http://proxy.example:7890")
+
+    def test_unreadable_stored_proxy_is_refused_not_dropped(self):
+        db_path = Path(tempfile.mkdtemp()) / "admin.db"
+        client, parser = make_client(admin_db_path=str(db_path))
+        admin = {"X-Admin-Token": "admin-test-token"}
+        saved = client.put(
+            "/api/admin/credentials/xhs",
+            headers=admin,
+            json={"cookie": "session=top-secret", "proxy": "http://proxy.example:7890"},
+        )
+        self.assertEqual(saved.status_code, 200)
+        # Simulate a proxy encrypted under a previous PARSEHUB_TOKEN_SECRET.
+        with sqlite3.connect(db_path) as connection:
+            connection.execute(
+                "UPDATE platform_credentials SET proxy=? WHERE platform=?", ("fernet:not-a-valid-token", "xhs")
+            )
+
+        response = client.post(
+            "/api/v1/resolve",
+            headers={"Authorization": "Bearer test-key"},
+            json={"input": "https://xhs.example/unreadable-proxy"},
+        )
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["error"]["code"], "PLATFORM_PROXY_UNREADABLE")
+        self.assertEqual(parser.parse_calls, 0)
+
+        credentials = client.get("/api/admin/credentials", headers=admin).json()["data"]
+        xhs = next(item for item in credentials if item["platform"] == "xhs")
+        self.assertEqual(xhs["proxy"], "无法解密，请重新保存")
 
     def test_platform_specific_cookie_validation(self):
         client, _ = make_client()

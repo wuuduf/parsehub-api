@@ -14,6 +14,7 @@
 
 ### 修复
 
+- **更换 `PARSEHUB_TOKEN_SECRET` 后，存有代理的平台解析报 500**：旧密钥加密的代理无法解密时，此前抛出未处理异常，该平台每次解析都返回 `INTERNAL_ERROR`。现在返回 503 `PLATFORM_PROXY_UNREADABLE` 并提示在后台重新保存代理（不会悄悄改为直连），管理台代理一栏显示「无法解密，请重新保存」。Cookie 的处理不变（无法解密时视为未配置）。
 - **YouTube「Requested format is not available」/ 只返回 storyboard**：新版 YouTube 需要执行 JS 解 n-challenge（nsig）才能拿到可下载的流地址。镜像现内置 **Deno** 运行时并加入 **yt-dlp-ejs** 求解脚本，否则容器内无 JS 运行时会导致所有视频只返回 storyboard。
 - **只读根文件系统下的启动崩溃**：`compose.prod.yaml` 的 `read_only: true` 会让 `urlextract`（导入时写 TLD 缓存）和 yt-dlp 无法写 `~/.cache` 而崩溃。Dockerfile 现将 `HOME`/`XDG_CACHE_HOME` 指向可写的 `/data` 卷，生产/开发/自建部署统一生效。
 

@@ -44,6 +44,7 @@
 | 502 | `UPSTREAM_PARSE_FAILED` | 上游解析失败（消息已脱敏，去除 Cookie/代理凭据） | 是 |
 | 503 | `PARSE_QUEUE_TIMEOUT` | 等待平台或全局执行席位超时 | 是 |
 | 503 | `PLATFORM_CIRCUIT_OPEN` | 该平台连续失败已触发熔断，冷却中 | 是 |
+| 503 | `PLATFORM_PROXY_UNREADABLE` | 该平台保存的代理无法解密（通常是更换了 `PARSEHUB_TOKEN_SECRET`），需管理员在后台重新保存代理 | 否 |
 | 504 | `UPSTREAM_TIMEOUT` | 上游解析超时 | 是 |
 
 ## 媒体网关
