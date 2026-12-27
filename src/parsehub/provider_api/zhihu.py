@@ -33,6 +33,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from ..utils.tls import shared_ssl_context
+
 __all__ = ["get_x_zse_96", "ZhihuAPI", "ZhihuQA", "ZhihuZhuanLan", "ZhihuPin", "ZhihuPinType", "ZhihuMedia"]
 
 from bs4 import BeautifulSoup
@@ -240,7 +242,7 @@ class ZhihuAPI:
         x_zse_96 = get_x_zse_96(url, query, self.d_c0)
         headers = self.get_headers(x_zse_96)
 
-        async with httpx.AsyncClient(proxy=self.proxy) as client:
+        async with httpx.AsyncClient(proxy=self.proxy, verify=shared_ssl_context()) as client:
             r = await client.get(url, headers=headers, params=query, cookies=self.cookie)
             return dict(r.json())
 
@@ -256,7 +258,7 @@ class ZhihuAPI:
         x_zse_96 = get_x_zse_96(url, query, self.d_c0)
         headers = self.get_headers(x_zse_96)
 
-        async with httpx.AsyncClient(proxy=self.proxy) as client:
+        async with httpx.AsyncClient(proxy=self.proxy, verify=shared_ssl_context()) as client:
             r = await client.get(url, headers=headers, params=query, cookies=self.cookie)
             return dict(r.json())
 
@@ -269,7 +271,7 @@ class ZhihuAPI:
         x_zse_96 = get_x_zse_96(url, query, self.d_c0)
         headers = self.get_headers(x_zse_96)
 
-        async with httpx.AsyncClient(proxy=self.proxy) as client:
+        async with httpx.AsyncClient(proxy=self.proxy, verify=shared_ssl_context()) as client:
             r = await client.get(url, headers=headers, params=query, cookies=self.cookie)
             return dict(r.json())
 
@@ -279,7 +281,7 @@ class ZhihuAPI:
         x_zse_96 = get_x_zse_96(url, query, self.d_c0)
         headers = self.get_headers(x_zse_96)
 
-        async with httpx.AsyncClient(proxy=self.proxy) as client:
+        async with httpx.AsyncClient(proxy=self.proxy, verify=shared_ssl_context()) as client:
             r = await client.get(url, headers=headers, params=query, cookies=self.cookie)
             return dict(r.json())
 
@@ -289,7 +291,7 @@ class ZhihuAPI:
         x_zse_96 = get_x_zse_96(url, query, self.d_c0)
         headers = self.get_headers(x_zse_96)
 
-        async with httpx.AsyncClient(proxy=self.proxy) as client:
+        async with httpx.AsyncClient(proxy=self.proxy, verify=shared_ssl_context()) as client:
             r = await client.get(url, headers=headers, params=query, cookies=self.cookie)
             return dict(r.json())
 

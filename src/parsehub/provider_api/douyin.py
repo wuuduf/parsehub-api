@@ -20,6 +20,7 @@ from gmssl import func, sm3
 from SignerPy import get, sign, trace_id
 
 from ..errors import ParseError
+from ..utils.tls import shared_ssl_context
 
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -769,7 +770,7 @@ class DouyinWebCrawler:
 
     async def fetch_one_video(self, aweme_id: str) -> dict:
         async with httpx.AsyncClient(
-            headers=self._get_headers(), proxy=self.proxy, timeout=10, cookies=self.cookie
+            headers=self._get_headers(), proxy=self.proxy, timeout=10, cookies=self.cookie, verify=shared_ssl_context()
         ) as client:
             params = {
                 "device_platform": "webapp",
@@ -1048,7 +1049,9 @@ class DouyinMobileCrawler:
 
     async def register_device(self, client: httpx.AsyncClient | None = None) -> DouyinMobileDevice:
         close_client = client is None
-        client = client or httpx.AsyncClient(proxy=self.proxy, timeout=20, follow_redirects=True)
+        client = client or httpx.AsyncClient(
+            proxy=self.proxy, timeout=20, follow_redirects=True, verify=shared_ssl_context()
+        )
         try:
             device = await self._request_registered_device(client)
             self.device = device
@@ -1065,7 +1068,9 @@ class DouyinMobileCrawler:
         count: int = MOBILE_DEVICE_POOL_SIZE,
     ) -> list[DouyinMobileDevice]:
         close_client = client is None
-        client = client or httpx.AsyncClient(proxy=self.proxy, timeout=20, follow_redirects=True)
+        client = client or httpx.AsyncClient(
+            proxy=self.proxy, timeout=20, follow_redirects=True, verify=shared_ssl_context()
+        )
         devices: list[DouyinMobileDevice] = []
         seen: set[tuple[str, str]] = set()
         last_error = "unknown"
@@ -1119,7 +1124,9 @@ class DouyinMobileCrawler:
 
     async def fetch_one_video(self, aweme_id: str) -> dict:
         last_error = "unknown"
-        async with httpx.AsyncClient(proxy=self.proxy, timeout=20, follow_redirects=True) as client:
+        async with httpx.AsyncClient(
+            proxy=self.proxy, timeout=20, follow_redirects=True, verify=shared_ssl_context()
+        ) as client:
             for _ in range(8):
                 await self._select_device(client)
                 params = self._mobile_query(aweme_id)
@@ -1195,7 +1202,9 @@ class DouyinMobileCrawler:
     async def _resolve_best_play_url(self, video_uri: str) -> dict | None:
         headers = {"User-Agent": PLAY_USER_AGENT, "Referer": "https://www.douyin.com/"}
         best: dict | None = None
-        async with httpx.AsyncClient(proxy=self.proxy, timeout=20, follow_redirects=True) as client:
+        async with httpx.AsyncClient(
+            proxy=self.proxy, timeout=20, follow_redirects=True, verify=shared_ssl_context()
+        ) as client:
             for ratio in MOBILE_PLAY_RATIOS:
                 api = f"https://aweme.snssdk.com/aweme/v1/play/?video_id={video_uri}&ratio={ratio}&line=0"
                 try:

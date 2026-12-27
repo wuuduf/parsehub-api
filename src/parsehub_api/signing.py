@@ -17,15 +17,29 @@ import uuid
 
 from .errors import APIError
 
+# Repeat issues of one subject inside this many seconds return the same token.
+REUSE_WINDOW = 900
+
 
 def b64(value: bytes) -> str:
     return base64.urlsafe_b64encode(value).rstrip(b"=").decode()
 
 
-def issue_token(secret: bytes, ttl: int) -> tuple[str, str, int]:
-    """Mint a signed token. Returns ``(token, token_id, expires_epoch)``."""
-    expires = int(time.time()) + ttl
-    token_id = uuid.uuid4().hex
+def issue_token(secret: bytes, ttl: int, subject: str | None = None) -> tuple[str, str, int]:
+    """Mint a signed token. Returns ``(token, token_id, expires_epoch)``.
+
+    With a ``subject`` the token is reproducible: the same subject gets the same token for the rest
+    of the current ``REUSE_WINDOW``, so the URL built from it stays cacheable by browsers. It is
+    valid for at least ``ttl`` and at most ``ttl + REUSE_WINDOW`` seconds. The id is keyed with the
+    secret, so it neither reveals the subject nor lets anyone predict it.
+    """
+    now = int(time.time())
+    if subject is None:
+        expires = now + ttl
+        token_id = uuid.uuid4().hex
+    else:
+        expires = (now // REUSE_WINDOW + 1) * REUSE_WINDOW + ttl
+        token_id = hmac.new(secret, f"media-id\0{expires}\0{subject}".encode(), hashlib.sha256).hexdigest()[:32]
     payload = f"{token_id}.{expires}"
     signature = b64(hmac.new(secret, payload.encode(), hashlib.sha256).digest())
     return f"{payload}.{signature}", token_id, expires

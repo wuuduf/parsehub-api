@@ -6,6 +6,11 @@
 <meta name="theme-color" content="#18181c">
 <title>ParseHub · 发现热榜</title>
 <link rel="stylesheet" href="/static/theme.css">
+<link rel="modulepreload" href="/static/theme.js">
+<link rel="modulepreload" href="/static/feedback.js">
+<link rel="modulepreload" href="/static/common.js">
+<!-- 必须与 discover.js 首次 fetch 的地址和请求模式一致，否则浏览器会请求两次 -->
+<link rel="preload" as="fetch" href="/api/v1/showcase" crossorigin="anonymous">
 </head>
 <body class="discover-page">
 

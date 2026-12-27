@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from parsehub.utils.tls import shared_ssl_context
+
 DEFAULT_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 )
@@ -64,7 +66,9 @@ async def fetch_json(
         request_headers.update(headers)
     if cookie:
         request_headers["Cookie"] = cookie
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=not (cookie or headers), proxy=proxy) as client:
+    async with httpx.AsyncClient(
+        timeout=timeout, follow_redirects=not (cookie or headers), proxy=proxy, verify=shared_ssl_context()
+    ) as client:
         response = await client.get(url, headers=request_headers)
         response.raise_for_status()
         return response.json()

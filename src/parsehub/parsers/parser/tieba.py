@@ -1,9 +1,11 @@
+import asyncio
 from typing import Union
 
 import httpx
 
-from ...provider_api.tieba import TieBa, TieBaError, TieBaPostType, TieBaVideo
+from ...provider_api.tieba import TieBa, TieBaError, TieBaPhoto, TieBaPostType, TieBaVideo
 from ...types import AniRef, ImageParseResult, ImageRef, ParseError, Platform, VideoParseResult, VideoRef
+from ...utils.tls import shared_ssl_context
 from ..base.base import BaseParser
 
 
@@ -38,44 +40,25 @@ class TieBaParser(BaseParser):
                 )
 
             case TieBaPostType.PHOTO:
-                images: list[ImageRef | AniRef] = []
-                if isinstance(tb.media, list):
-                    for i in tb.media:
-                        async with httpx.AsyncClient(proxy=self.proxy) as cli:
-                            try:
-                                r = await cli.head(i.url)
-                                r.raise_for_status()
-                            except Exception:
-                                images.append(
-                                    ImageRef(
-                                        url=i.url,
-                                        thumb_url=i.thumb_url,
-                                        width=i.width,
-                                        height=i.height,
-                                    )
-                                )
-                            else:
-                                headers = r.headers
-                                if (t := headers.get("content-type")) and "gif" in t:
-                                    images.append(
-                                        AniRef(
-                                            url=i.url,
-                                            thumb_url=i.thumb_url,
-                                            width=i.width,
-                                            height=i.height,
-                                        )
-                                    )
-                                else:
-                                    images.append(
-                                        ImageRef(
-                                            url=i.url,
-                                            thumb_url=i.thumb_url,
-                                            width=i.width,
-                                            height=i.height,
-                                        )
-                                    )
+                photos = tb.media if isinstance(tb.media, list) else []
+                async with httpx.AsyncClient(proxy=self.proxy, verify=shared_ssl_context()) as client:
+                    slots = asyncio.Semaphore(4)
+                    images = await asyncio.gather(*(self._photo(item, client, slots) for item in photos))
 
                 return ImageParseResult(title=tb.title, content=tb.content, photo=images)
+
+    @staticmethod
+    async def _photo(item: TieBaPhoto, client: httpx.AsyncClient, slots: asyncio.Semaphore) -> ImageRef | AniRef:
+        """贴吧不返回图片格式, 只能逐张用 HEAD 判断是否为动图, 请求失败时按静态图处理"""
+        async with slots:
+            try:
+                response = await client.head(item.url)
+                response.raise_for_status()
+                is_gif = "gif" in response.headers.get("content-type", "")
+            except Exception:
+                is_gif = False
+        ref = AniRef if is_gif else ImageRef
+        return ref(url=item.url, thumb_url=item.thumb_url, width=item.width, height=item.height)
 
 
 __all__ = ["TieBaParser"]

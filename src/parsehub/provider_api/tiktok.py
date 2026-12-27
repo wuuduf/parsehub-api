@@ -8,6 +8,7 @@ from urllib.parse import urlencode, urlparse
 import httpx
 
 from ..utils.helpers import UA
+from ..utils.tls import shared_ssl_context
 
 TIKTOK_APP_FEED = "https://api22-normal-c-alisg.tiktokv.com/aweme/v1/feed/"
 
@@ -86,6 +87,7 @@ class TikTokWebCrawler:
             follow_redirects=True,
             proxy=self.proxy,
             cookies=self.cookies,
+            verify=shared_ssl_context(),
         )
 
     @classmethod

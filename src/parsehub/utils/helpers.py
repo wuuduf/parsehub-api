@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 from collections.abc import Coroutine
+from functools import lru_cache
 from typing import Any
 
 from pydantic import SecretStr
@@ -21,15 +22,48 @@ def run_sync[T](coro: Coroutine[Any, Any, T]) -> T:
 
 
 _url_extractor = URLExtract()
+# 单次扫描的最大长度。主机名连同协议最长 261 个字符, 窗口必须比它大
+_URL_SCAN_WINDOW = 320
+# 优先在空白处切分, 但不能把左括号或引号和它后面的链接切开, 否则无法去掉链接末尾成对的右括号
+_URL_GAP = re.compile(r"""[^\s(\[{"'`\\]\s""", re.ASCII)
+# 没有空白时在非 ASCII 字符后切分, URLExtract 识别主机名时不会越过这类字符
+_NON_ASCII = re.compile(r"[^\x00-\x7f]")
+_URL_STOP = re.compile(r"""[\s"<>;]""", re.ASCII)
 
 
+def _scan_end(text: str, start: int) -> int:
+    end = start + _URL_SCAN_WINDOW
+    if end >= len(text):
+        return len(text)
+    for boundary in (_URL_GAP, _NON_ASCII):
+        if cuts := [m.end() for m in boundary.finditer(text, start, end)]:
+            return cuts[-1]
+    return end
+
+
+def _first_url(text: str) -> str:
+    return next(_url_extractor.gen_urls(text), "")
+
+
+@lru_cache(maxsize=256)
 def match_url(text: str) -> str:
-    """从文本中提取url"""
+    """从文本中提取第一个 url
+
+    URLExtract 会为每个疑似域名扫描整段连续文本, 耗时随长度平方增长, 几 KB 的输入就能卡住事件循环,
+    所以这里按小窗口分段提取, 找到第一个就停。一次解析会对同一段文本调用本函数几十次, 所以缓存结果。
+    """
     if not text:
         return ""
     text = re.sub(r"(https?://)", r" \1", text)  # 协议前面增加空格, 方便提取
-    url = _url_extractor.find_urls(text, only_unique=True)
-    return url[0] if url else ""
+    start = 0
+    while start < len(text):
+        end = _scan_end(text, start)
+        if url := _first_url(text[start:end]):
+            # 链接可能被窗口截断, 带上剩余部分重新提取
+            stop = _URL_STOP.search(text, end - 1)
+            return _first_url(text[start : stop.start() if stop else None]) or url
+        start = end
+    return ""
 
 
 class SecretCookie:

@@ -6,6 +6,8 @@ from typing import Any, cast
 
 import httpx
 
+from ..utils.tls import shared_ssl_context
+
 
 class TieBa:
     def __init__(self, proxy: str | None = None):
@@ -23,7 +25,7 @@ class TieBa:
         return hashlib.md5((base_str + salt).encode("utf-8")).hexdigest()
 
     async def fetch_tbs(self) -> str:
-        async with httpx.AsyncClient(proxy=self.proxy) as cli:
+        async with httpx.AsyncClient(proxy=self.proxy, verify=shared_ssl_context()) as cli:
             result = await cli.get("http://tieba.baidu.com/dc/common/tbs")
             result.raise_for_status()
         result = result.json()
@@ -54,7 +56,7 @@ class TieBa:
             "_client_type": "20",
         }
         data["sign"] = self.gen_sign(data)
-        async with httpx.AsyncClient(proxy=self.proxy, timeout=30) as cli:
+        async with httpx.AsyncClient(proxy=self.proxy, timeout=30, verify=shared_ssl_context()) as cli:
             result = await cli.post("https://tieba.baidu.com/c/f/pb/page_pc", data=data)
             result.raise_for_status()
             result = result.json()

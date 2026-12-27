@@ -10,6 +10,7 @@ from enum import Enum
 import httpx
 
 from ..utils.helpers import UA
+from ..utils.tls import shared_ssl_context
 
 
 class ThreadsAPI:
@@ -35,7 +36,7 @@ class ThreadsAPI:
             "lsd": lsd,
         }
 
-        async with httpx.AsyncClient(proxy=self.proxy) as client:
+        async with httpx.AsyncClient(proxy=self.proxy, verify=shared_ssl_context()) as client:
             response = await client.post("https://www.threads.com/ajax/route-definition", headers=headers, data=data)
             response.raise_for_status()
             jsonp = [json.loads(j.strip()) for j in response.text.strip().split("for (;;);") if j]

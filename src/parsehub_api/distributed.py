@@ -42,11 +42,14 @@ class RedisMediaTokenStore:
         return token, expires
 
     async def issue_many(self, targets: list[MediaTarget]) -> list[str]:
+        """Issue tokens for a shared public list; a target keeps its token for ``REUSE_WINDOW``."""
         tokens = []
+        now = int(time.time())
         async with self.redis.pipeline(transaction=False) as pipe:
             for target in targets:
-                token, token_id, _ = issue_token(self.secret, self.ttl)
-                pipe.set(f"parsehub:media:{token_id}", dump_target(target), ex=self.ttl)
+                value = dump_target(target)
+                token, token_id, expires = issue_token(self.secret, self.ttl, value)
+                pipe.set(f"parsehub:media:{token_id}", value, ex=expires - now)
                 tokens.append(token)
             if tokens:
                 await pipe.execute()

@@ -14,6 +14,7 @@ import aiofiles
 import httpx
 
 from ..errors import DownloadError
+from .tls import shared_ssl_context
 
 ProgressCallback = Callable[..., Awaitable[None]]
 
@@ -122,6 +123,7 @@ class SegmentDownloader:
             "headers": self.headers,
             "proxy": self.proxy,
             "limits": limits,
+            "verify": shared_ssl_context(),
         }
         if self.timeout is not None:
             kwargs["timeout"] = self.timeout
